@@ -1,0 +1,24 @@
+{
+  "name": "bluetooth-rapaz",
+  "version": "0.1.0",
+  "description": "Bluetooth Rapaz — encuentra dispositivos Bluetooth perdidos siguiendo la señal (RSSI). TUI hecha con OpenTUI.",
+  "type": "module",
+  "module": "index.ts",
+  "scripts": {
+    "start": "bun run index.ts",
+    "demo": "bun run index.ts --demo",
+    "build:helper": "cd helper && swift build -c release",
+    "test": "bun test/ui.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "bun": ">=1.3.0"
+  },
+  "dependencies": {
+    "@opentui/core": "^0.5.3"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5"
+  }
+}

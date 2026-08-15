@@ -1,0 +1,14 @@
+# dependencias y builds
+node_modules/
+helper/.build/
+helper/.swiftpm/
+dist/
+
+# caches y basura
+*.log
+.DS_Store
+bun.lockb.tmp
+
+# entornos
+.env
+.env.*

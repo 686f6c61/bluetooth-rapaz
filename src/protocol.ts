@@ -47,7 +47,7 @@ export type HelperEvent =
 
 /** Comandos UI → helper. */
 export type HelperCommand =
-  | { cmd: "track"; id?: string; name?: string }
+  | { cmd: "track"; id: string }
   | { cmd: "release" }
   | { cmd: "sound"; on: boolean }
 

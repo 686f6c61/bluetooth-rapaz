@@ -1,64 +1,29 @@
 import Foundation
-
-/// rapaz-helper — la radio de Bluetooth Rapaz.
-/// Modos:
-///   rapaz-helper survey            escanea y emite la lista de dispositivos
-///   rapaz-helper track --id X      caza un dispositivo (UUID o classic:MAC)
-///           --name N               caza por nombre (case-insensitive)
-/// Protocolo: eventos NDJSON por stdout, comandos NDJSON por stdin.
+import RadioCore
 
 let args = Array(CommandLine.arguments.dropFirst())
-
-var mode = "survey"
-var trackId: String?
-var trackName: String?
-
-var i = 0
-while i < args.count {
-  let a = args[i]
-  switch a {
-  case "survey", "track":
-    mode = a
-  case "--id":
-    i += 1
-    trackId = i < args.count ? args[i] : nil
-  case "--name":
-    i += 1
-    trackName = i < args.count ? args[i] : nil
-  default:
-    break
-  }
-  i += 1
+var target: Target?
+if args.count == 3, args[0] == "track", args[1] == "--id" {
+  target = Target(id: args[2])
 }
-
-if mode == "track" && trackId == nil && trackName == nil {
-  FileHandle.standardError.write(Data(
-    "rapaz-helper: track necesita --id o --name\n".utf8))
+let passive = args == ["passive"]
+guard args.isEmpty || passive || args == ["survey"] || target != nil else {
+  FileHandle.standardError.write(Data("Uso: rapaz-helper survey | passive | track --id UUID|classic:MAC\n".utf8))
   exit(2)
 }
 
-let tracker = Tracker.shared
-tracker.start(id: trackId, name: trackName)
-
-// comandos de la UI por stdin, aplicados en el hilo principal
-var buffer = Data()
+Tracker.shared.start(target, passive: passive)
+var reader = CommandReader()
 FileHandle.standardInput.readabilityHandler = { handle in
   let chunk = handle.availableData
   if chunk.isEmpty {
-    FileHandle.standardInput.readabilityHandler = nil
+    handle.readabilityHandler = nil
     exit(0)
   }
-  buffer.append(chunk)
-  while let nl = buffer.firstIndex(of: 0x0A) {
-    let line = buffer[buffer.startIndex..<nl]
-    buffer = Data(buffer[buffer.index(after: nl)...])
-    guard !line.isEmpty,
-          let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any]
-    else { continue }
+  reader.consume(chunk) { command in
     DispatchQueue.main.async {
-      Tracker.shared.handleCommand(obj)
+      Tracker.shared.handleCommand(command)
     }
   }
 }
-
 RunLoop.main.run()

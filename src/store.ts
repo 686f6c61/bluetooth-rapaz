@@ -1,20 +1,6 @@
-/**
- * Estado de la app: radio, dispositivos descubiertos, objetivo de caza
- * y sus lecturas. Aplica eventos del feeder y emite "change" para que
- * la UI se repinte, y "cmd" para que index.ts los reenvíe al feeder.
- */
-
-import { EventEmitter } from "events"
-import type {
-  BluetoothState,
-  DeviceInfo,
-  HelperCommand,
-  HelperEvent,
-  LinkState,
-  RssiSource,
-} from "./protocol"
-import { nameKey } from "./config"
-import { DEVICE_TTL, HISTORY_WINDOW, ema, readingsSince, type Reading } from "./signal"
+import { EventEmitter } from "node:events"
+import type { BluetoothState, DeviceInfo, HelperCommand, HelperEvent, LinkState } from "./protocol"
+import { DEVICE_TTL, HISTORY_WINDOW, type Reading } from "./signal"
 
 export interface Hunt {
   targetId: string | null
@@ -24,44 +10,28 @@ export interface Hunt {
   link: LinkState
 }
 
-/** Funde dos vistas del mismo aparato (BLE + clásico): se queda con
- * la señal más fuerte como primaria y el uuid BLE para poder cazar GATT. */
-function mergeNamed(a: DeviceInfo, b: DeviceInfo): DeviceInfo {
-  const strength = (d: DeviceInfo) => d.smoothed ?? d.rssi ?? -999
-  const primary = strength(a) >= strength(b) ? a : b
-  const other = primary === a ? b : a
-  return {
-    ...primary,
-    id: primary.isClassic && !other.isClassic ? other.id : primary.id,
-    address: primary.address ?? other.address,
-    connected: primary.connected || other.connected,
-    isClassic: primary.isClassic && other.isClassic,
-    peak: Math.max(a.peak ?? -999, b.peak ?? -999),
-    lastSeen: Math.max(a.lastSeen, b.lastSeen),
-    kind: primary.kind && primary.kind !== "unknown" ? primary.kind : other.kind,
-  }
+function emptyHunt(): Hunt {
+  return { targetId: null, targetName: null, startedAt: 0, readings: [], link: "down" }
 }
+
+const MAX_DEVICES = 1024
+const MAX_READINGS = 4096
 
 export class Store extends EventEmitter {
   bluetooth: BluetoothState = "unknown"
   devices = new Map<string, DeviceInfo>()
-  hunt: Hunt = {
-    targetId: null,
-    targetName: null,
-    startedAt: 0,
-    readings: [],
-    link: "down",
-  }
+  hunt: Hunt = emptyHunt()
   soundOn = false
   demo = false
+  passive = false
   lastError: string | null = null
-  /** Índice seleccionado en la lista (lo maneja la UI). */
-  selected = 0
-
+  private pendingId: string | null = null
+  private numbers = new Map<string, number>()
+  private nextNumber = 1
   private pruneTimer: ReturnType<typeof setInterval> | null = null
 
   start(): void {
-    this.pruneTimer = setInterval(() => this.prune(Date.now() / 1000), 1000)
+    this.pruneTimer ??= setInterval(() => this.prune(Date.now() / 1000), 1000)
   }
 
   stop(): void {
@@ -73,37 +43,42 @@ export class Store extends EventEmitter {
     switch (ev.type) {
       case "state":
         this.bluetooth = ev.bluetooth
+        this.lastError = null
+        if (ev.bluetooth !== "poweredOn") {
+          this.devices.clear()
+          this.numbers.clear()
+          if (this.hunting) this.stopHunt()
+        }
         break
       case "device": {
-        const known = this.devices.get(ev.device.id)
-        if (known && known.name && !ev.device.name) {
-          // El nombre solo llega en algunos anuncios: conserva el visto.
-          ev.device = { ...ev.device, name: known.name }
-        }
-        this.devices.set(ev.device.id, ev.device)
+        if (this.bluetooth !== "poweredOn") return
+        const d = ev.device
+        const known = this.devices.get(d.id)
+        if (!known && this.devices.size >= MAX_DEVICES) return
+        if (!this.numbers.has(d.id)) this.numbers.set(d.id, this.nextNumber++)
+        this.devices.set(d.id, { ...d, name: d.name || known?.name || null })
         break
       }
       case "devicegone":
-        this.devices.delete(ev.id)
+        this.forget(ev.id)
         break
       case "target":
-        this.hunt.targetId = ev.id
-        this.hunt.targetName = ev.name
-        this.hunt.readings = []
-        this.hunt.link = "down"
-        this.hunt.startedAt = Date.now() / 1000
+        // Solo una confirmación de la selección activa puede abrir el flujo de lecturas.
+        if (!this.pendingId || (ev.id && ev.id !== this.pendingId)) return
+        this.pendingId = null
+        if (!ev.id) this.stopHunt()
+        else this.hunt.targetName = ev.name ?? this.hunt.targetName
         break
       case "reading": {
-        const r: Reading = { rssi: ev.rssi, at: ev.at, source: ev.source }
-        this.hunt.readings.push(r)
-        const cutoff = ev.at - HISTORY_WINDOW
-        while (this.hunt.readings.length > 0 && this.hunt.readings[0]!.at < cutoff) {
-          this.hunt.readings.shift()
-        }
+        if (!this.hunting || this.pendingId) return
+        const list = this.hunt.readings
+        if (ev.at < (list.at(-1)?.at ?? 0)) return
+        list.push({ rssi: ev.rssi, at: ev.at, source: ev.source })
+        while (list.length > MAX_READINGS || list[0]!.at < ev.at - HISTORY_WINDOW) list.shift()
         break
       }
       case "link":
-        this.hunt.link = ev.state
+        if (this.hunting && !this.pendingId) this.hunt.link = ev.state
         break
       case "sound":
         this.soundOn = ev.on
@@ -112,8 +87,7 @@ export class Store extends EventEmitter {
         this.lastError = ev.message
         break
       case "log":
-        // solo para depurar; la UI no lo muestra de momento
-        break
+        return
     }
     this.emit("change")
   }
@@ -122,49 +96,37 @@ export class Store extends EventEmitter {
     return this.hunt.targetId !== null
   }
 
-  /** El objetivo tal y como figura en la lista de dispositivos. */
-  targetDevice(): DeviceInfo | null {
-    return this.hunt.targetId ? (this.devices.get(this.hunt.targetId) ?? null) : null
+  /** Etiqueta local por sesión. Nunca deriva del nombre, MAC o UUID. */
+  label(id: string): string {
+    return "#" + (this.numbers.get(id) ?? "?")
   }
 
-  /** Lista ordenada por señal. El mismo aparato puede llegar por BLE y
-   * por clásico (incluso con espacios distintos en el nombre): si la
-   * clave normalizada coincide, se funden en una sola fila. */
-  sortedDevices(): DeviceInfo[] {
-    const groups = new Map<string, DeviceInfo>()
-    const anon: DeviceInfo[] = []
-    for (const d of this.devices.values()) {
-      const key = d.name ? nameKey(d.name) : null
-      if (!key) {
-        anon.push(d)
-        continue
-      }
-      const acc = groups.get(key)
-      groups.set(key, acc ? mergeNamed(acc, d) : { ...d })
-    }
-    return [...groups.values(), ...anon].sort(
-      (a, b) => (b.smoothed ?? -999) - (a.smoothed ?? -999),
-    )
+  /** El mismo orden para pintar y navegar. Un nombre nunca identifica un aparato. */
+  sortedDevices(showUnnamed = true): DeviceInfo[] {
+    const strength = (d: DeviceInfo) => d.smoothed ?? d.rssi ?? -Infinity
+    return Array.from(this.devices.values())
+      .filter(d => showUnnamed || !!d.name)
+      .sort((a, b) => Number(!!b.name) - Number(!!a.name) || strength(b) - strength(a))
   }
 
   startHunt(device: DeviceInfo): void {
-    this.selected = 0
-    this.emit("cmd", {
-      cmd: "track",
-      id: device.id,
-      name: device.name ?? undefined,
-    } satisfies HelperCommand)
+    if (this.hunting || this.bluetooth !== "poweredOn" || !this.devices.has(device.id)) return
+    this.pendingId = device.id
+    this.hunt = {
+      ...emptyHunt(),
+      targetId: device.id,
+      targetName: device.name,
+      startedAt: Date.now() / 1000,
+    }
+    this.emit("cmd", { cmd: "track", id: device.id } satisfies HelperCommand)
   }
 
   stopHunt(): void {
+    const old = this.hunt.targetId
+    this.pendingId = null
+    this.hunt = emptyHunt()
+    if (old && !this.devices.has(old)) this.numbers.delete(old)
     this.emit("cmd", { cmd: "release" } satisfies HelperCommand)
-    this.hunt = {
-      targetId: null,
-      targetName: null,
-      startedAt: 0,
-      readings: [],
-      link: "down",
-    }
   }
 
   toggleSound(): void {
@@ -172,34 +134,16 @@ export class Store extends EventEmitter {
     this.emit("cmd", { cmd: "sound", on: this.soundOn } satisfies HelperCommand)
   }
 
-  /** Registra una lectura que llega de una fuente que no es el feeder
-   * (no se usa hoy, pero mantiene la EMA de la lista coherente). */
-  noteReading(id: string, rssi: number, source: RssiSource): void {
-    const d = this.devices.get(id)
-    if (!d) return
-    d.rssi = rssi
-    d.smoothed = ema(d.smoothed, rssi)
-    d.lastSeen = Date.now() / 1000
-    if (d.peak === null || rssi > d.peak) d.peak = rssi
-    d.source = source
+  private forget(id: string): void {
+    this.devices.delete(id)
+    if (id !== this.hunt.targetId) this.numbers.delete(id)
   }
 
-  private prune(now: number): void {
-    let changed = false
+  prune(now: number): void {
     for (const [id, d] of this.devices) {
-      // Los emparejados clásicos se quedan aunque no den señal.
-      if (!d.isClassic && now - d.lastSeen > DEVICE_TTL) {
-        this.devices.delete(id)
-        changed = true
-      }
+      if (now - d.lastSeen > DEVICE_TTL) this.forget(id)
     }
     const readings = this.hunt.readings
-    while (readings.length > 0 && now - readings[0]!.at > HISTORY_WINDOW) {
-      readings.shift()
-      changed = true
-    }
-    // Ventana que ya no debería tener nada (defensivo, barato).
-    readingsSince(readings, HISTORY_WINDOW + 1, now)
-    if (changed) this.emit("change")
+    while (readings.length && now - readings[0]!.at > HISTORY_WINDOW) readings.shift()
   }
 }

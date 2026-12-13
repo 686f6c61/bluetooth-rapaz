@@ -1,26 +1,35 @@
 #!/usr/bin/env bash
-#
-# Bluetooth Rapaz — arranque.
-# Compila el helper si falta y lanza la app. Cualquier argumento se le
-# pasa tal cual (p. ej. ./start.sh --demo o ./start.sh --lang en).
-
 set -euo pipefail
 cd "$(dirname "$0")"
-
-# Bun puede vivir en ~/.bun/bin sin estar en el PATH del shell
+if ! command -v bun >/dev/null 2>&1; then export PATH="$HOME/.bun/bin:$PATH"; fi
 if ! command -v bun >/dev/null 2>&1; then
-  [ -x "$HOME/.bun/bin/bun" ] && export PATH="$HOME/.bun/bin:$PATH"
-fi
-if ! command -v bun >/dev/null 2>&1; then
-  echo "Falta Bun. Ejecuta primero:  ./install.sh" >&2
+  echo "Falta Bun. Visita https://bun.com" >&2
   exit 1
 fi
 
-[ -d node_modules ] || bun install
+radio=true
+for arg in "$@"; do
+  case "$arg" in
+    --help|-h|--version|-v|--doctor) exec bun --no-env-file --no-install index.ts "$@" ;;
+    --demo|--helper|--helper=*) radio=false ;;
+    --lang|--lang=es|--lang=en|--passive|--redact|es|en) ;;
+    --*) exec bun --no-env-file --no-install index.ts "$@" ;;
+  esac
+done
 
-if [ ! -x helper/.build/release/rapaz-helper ]; then
-  echo "Compilando el helper (primera vez)…"
-  (cd helper && swift build -c release)
+if $radio && [[ $(uname -s) != Darwin ]]; then
+  exec bun --no-env-file --no-install index.ts "$@"
 fi
-
-exec bun start "$@"
+if [[ ! -f node_modules/@opentui/core/package.json || bun.lock -nt node_modules/.rapaz-installed ]]; then
+  if $radio; then ./install.sh; else ./install.sh --demo; fi
+fi
+bin=helper/.build/release/rapaz-helper
+if $radio; then
+  for source in helper/Package.swift helper/Sources/*/* helper/Info.plist; do
+    if [[ ! -x "$bin" || "$source" -nt "$bin" ]]; then
+      swift build --package-path helper -c release
+      break
+    fi
+  done
+fi
+exec bun --no-env-file --no-install index.ts "$@"

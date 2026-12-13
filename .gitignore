@@ -12,3 +12,16 @@ bun.lockb.tmp
 # entornos
 .env
 .env.*
+
+# Informes de revisión y material de diagnóstico local
+/AUDIT*.md
+/audit*.md
+/auditorias/
+/.audit/
+/.capturas/
+/snap-*/
+*.ansi
+/qa-*.command
+/qa-*.out
+/qa-*.err
+/qa-*.status

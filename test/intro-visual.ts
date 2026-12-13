@@ -3,7 +3,7 @@ import { I18n } from "../src/i18n"
 import { Store } from "../src/store"
 import { App } from "../src/ui/app"
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
-const config = { lang: "es", sound: false, theme: "rapaz", showUnnamed: true, redact: false, tickMs: 150, aliases: {} }
+const config = { lang: "es" as const, sound: false, theme: "rapaz", showUnnamed: true, redact: false, tickMs: 150, aliases: {} }
 const setup = await createTestRenderer({ width: 90, height: 26 })
 const store = new Store()
 const app = new App(setup.renderer, store, new I18n("es"), { demo: false, config, onQuit: () => {} })

@@ -1,251 +1,131 @@
 # Bluetooth Rapaz
 
-Encuentra dispositivos Bluetooth perdidos siguiendo la señal, desde el
-terminal de macOS. Como un ave rapaz: sobrevuela la habitación guiándose
-por la fuerza de la señal (RSSI) hasta dar con la presa.
-
-Interfaz hecha con [OpenTUI](https://opentui.com), en **español e
-inglés** (tecla `i` para cambiar).
+Encuentra tus auriculares, tu reloj o tu teléfono desde la terminal del Mac. Elige el dispositivo, camina unos pasos y mira cómo cambia la señal. Si pasas de −80 a −58 dBm y la lectura se mantiene, prueba a buscar en esa zona.
 
 <p align="center">
-  <img src="images/portada.png" alt="Portada de Bluetooth Rapaz" width="49%">
-  <img src="images/lista.png" alt="Lista de dispositivos por señal" width="49%">
-</p>
-<p align="center">
-  <em>La portada con el pájaro, y la lista preguntando «¿Ves el tuyo?»</em>
+  <img src="images/caza.png" alt="Rapaz sigue los anuncios BLE del dispositivo número 11 con una señal de −58 dBm" width="90%">
 </p>
 
-## Puesta en marcha
+Las cuatro capturas muestran una sesión real en macOS con `--passive --redact --lang es`. El número **#11** permite seguir el mismo dispositivo en la lista y en la búsqueda sin mostrar su nombre, dirección MAC ni UUID.
 
-Lo más rápido — dos comandos que lo hacen todo (Bun, compilador,
-dependencias y helper):
+## Primeros pasos
 
-```sh
-./install.sh      # una sola vez
-./start.sh        # cada vez que quieras usarlo
-```
+Necesitas [Bun](https://bun.com/) 1.4.0 o posterior. Para buscar dispositivos también necesitas macOS 13 o posterior y Swift 5.9 o posterior. Si te faltan las herramientas de Apple, ejecuta `xcode-select --install`. Usa tu cuenta habitual, sin `sudo`.
 
-`start.sh` recompila solo lo que falte y admite los mismos argumentos
-que la app: `./start.sh --demo` (simulador), `./start.sh --lang en`, …
-
-Si prefieres ver los pasos que `install.sh` ejecuta por ti:
-
-**1. Instala [Bun](https://bun.sh)** (el runtime de la interfaz):
+Desde la carpeta del proyecto, empieza con una búsqueda pasiva. Podrás reconocer tus dispositivos por el nombre y seguir sus anuncios Bluetooth sin abrir una conexión.
 
 ```sh
-curl -fsSL https://bun.sh/install | bash
+./install.sh
+./start.sh --passive
 ```
 
-**2. Instala las Command Line Tools de Xcode** (compilan la radio en
-Swift; si ya tienes Xcode, ya las tienes):
+Al abrir Rapaz, concede acceso a Bluetooth a la terminal que estés usando. Si lo denegaste, revisa [Ajustes del Sistema → Privacidad y seguridad → Bluetooth](https://support.apple.com/es-es/guide/mac-help/mchl211c911f/mac). Una sesión SSH puede tener permisos distintos.
 
-```sh
-xcode-select --install
-```
+**Para compartir pantalla**, arranca con `./start.sh --passive --redact`. Así ocultas los datos de los dispositivos desde el primer fotograma.
 
-**3. Descarga las dependencias**, desde la carpeta del proyecto:
+**Para probarlo en macOS o Linux sin Bluetooth**, ejecuta `./start.sh --demo --lang es`. La demo usa datos simulados y prescinde de Swift. En el primer arranque se instalan las dependencias de `bun.lock`. Se recomienda una terminal de al menos 80 columnas y 24 filas.
 
-```sh
-bun install
-```
-
-**4. Compila el helper** (la parte que habla con el Bluetooth):
-
-```sh
-bun run build:helper
-```
-
-**5. Arranca:**
-
-```sh
-bun start
-```
-
-La primera vez, macOS pedirá **permiso de Bluetooth** para tu terminal:
-concédelo (es la radio; sin él no hay nada que rastrear). Si el aviso no
-aparece o lo denegaste: **Ajustes del Sistema > Privacidad y seguridad >
-Bluetooth**, activa tu terminal (Terminal, iTerm, Warp…) y vuelve a
-arrancar la app. Requiere macOS 13 o superior.
-
-## Cómo encontrar un dispositivo
-
-1. Al arrancar, la portada presenta el ave, el nombre en grande y la
-   versión, con una barra de precarga mientras la radio despierta; se
-   retira sola en cuanto hay dispositivos (o con cualquier tecla).
-2. La lista pregunta **«¿Ves el tuyo?»**: es un escaneo continuo
-   ordenado por fuerza de señal (el más cerca, arriba). Elígelo con `j/k`
-   y `⏎` — a partir de ahí, solo ese cuenta.
-3. **El guía te lleva de la mano.** Una antena no da rumbo, pero el
-   movimiento sí: camina despacio en cualquier dirección y la app te
-   dice qué hacer:
-   - *«¡Buen rumbo! La señal sube, sigue así»* — no cambies de dirección.
-   - *«Se enfría — date la vuelta»* — volviendo por donde viniste.
-   - *«La señal no cambia — gira 90°»* — prueba otro rumbo.
-   - La sublínea da la distancia orientativa: *misma habitación · ~5-8 m*,
-     *misma mesa · ~2-3 m*…
-4. Al acercarte el guía cambia de fase: *«¡Muy cerca! Pasos cortos, muy
-   despacio»* — ya no hace falta caminar largo, solo barrer la zona.
-5. Con señal de brazo (≥ −45 dBm), celebración: **«¡AQUÍ ESTÁ!»** con
-   la lista de escondites típicos: cojines, papeles, bolsillos, sofá…
-   Si la señal se pierde por el camino: *«vuelve sobre tus pasos»*.
+## Buscar un dispositivo
 
 <p align="center">
-  <img src="images/caza.png" alt="Caza guiada: el guía dice «¡Buen rumbo!»" width="80%">
-</p>
-<p align="center">
-  <em>La caza en plena acción: el guía anima, la señal en grande y la tendencia ▲</em>
+  <img src="images/portada.png" alt="Portada de Bluetooth Rapaz en español y modo privado" width="49%">
+  <img src="images/lista.png" alt="Lista privada con la fila número 11 seleccionada, señal de −58 dBm y fuente BLE" width="49%">
 </p>
 
-6. Pulsa `s` si prefieres oírlo: clics que se aceleran como un sensor de
-   aparcamiento — puedes barrer la habitación mirándola, no la pantalla.
-7. `esc` vuelve a la lista, `q` sale.
+1. Despierta el dispositivo. Si está en un estuche, ábrelo. Espera unos segundos para que aparezca en la lista.
+2. Rapaz resalta la primera fila con señal. Elige la tuya con las flechas o `j/k` y pulsa Intro. La selección sigue al dispositivo aunque las filas cambien de orden.
+3. Camina despacio y detente unos segundos después de cada cambio de dirección. Si la señal baja de forma sostenida, vuelve sobre tus pasos. Cuando veas **¡SEÑAL MUY FUERTE!**, revisa los objetos cercanos.
+4. Pulsa `s` en macOS para activar los clics de proximidad. Con Esc vuelves a la lista y con `q` sales de Rapaz.
 
-Consejo: fíate de la **tendencia**, no de lecturas sueltas — un muro o
-un cuerpo delante atenúa la señal más que diez metros de salón.
+### Modos de búsqueda y comandos
 
-### ¿Quieres probarlo sin radio?
-
-```sh
-bun demo          # simulador: la app completa con datos falsos
-bun start --lang en   # arrancar directo en inglés
-```
-
-## Solución de problemas
-
-| Síntoma | Qué hacer |
+| Comando | Comportamiento |
 | --- | --- |
-| `Swift helper not found` | `./start.sh` lo recompila solo (o `./install.sh` reinstala todo) |
-| Cabecera con `BT SIN PERMISO` | Concede Bluetooth a tu terminal (ruta arriba) y reinicia la app |
-| Cabecera con `BT APAGADO` | Enciende el Bluetooth del Mac |
-| La lista no se llena | El dispositivo debe estar **encendido y despierto**; los AirPods en el estuche no emiten (ábrelo); espera 10-20 s |
-| No veo mi dispositivo | Puede estar como fila anónima de solo UUID (los Apple rotan su dirección); acércate o activa "Mostrar anónimos" en `o` |
-| No suenan los clics | Actívalos con `s` en la caza, y revisa que "Sonido" esté en `sí` en `o` |
-| Edité `config.json` a mano | Reinicia la app: el fichero se lee al arrancar (los cambios desde `o` sí son inmediatos) |
+| `./start.sh` | Muestra la lista. Al seleccionar un dispositivo BLE intenta establecer un enlace GATT para medir la señal. |
+| `./start.sh --passive` | Sigue anuncios BLE sin abrir conexiones GATT. Para equipos clásicos consulta lo que macOS ya conoce. |
+| `./start.sh --redact` | Oculta nombres, alias, tipos e identificadores desde la primera pantalla y durante toda la sesión. Usa números locales. |
+| `./start.sh --passive --redact` | Combina búsqueda sin conexión y pantalla privada. |
+| `./start.sh --lang en` | Empieza en inglés. La tecla `i` cambia el idioma. |
+| `./start.sh --doctor` | Comprueba los requisitos y el ejecutable sin iniciar el Bluetooth. Añade `--demo` para comprobar solo el simulador. |
+| `./start.sh --help` | Muestra las opciones y su uso. |
 
-## Configuración
+Usa Rapaz con dispositivos propios o autorizados. El nombre anunciado puede repetirse o cambiar. La app selecciona por identificador. Un mismo equipo puede ocupar dos filas si aparece por BLE y por Bluetooth clásico. Los números son temporales y pueden cambiar si el dispositivo desaparece y vuelve.
 
-Pulsa `o` en la app para abrir **OPCIONES** (navega con `j/k`, cambia con
-`⏎`, cierra con `esc`). Todo se guarda al instante en
-`~/.config/bluetooth-rapaz/config.json`. La última fila, **Ver la
-portada**, es una acción: `⏎` vuelve a mostrar la intro (se quita con
-`esc`).
+### Cómo interpretar la señal
+
+| Fuente | Qué significa |
+| --- | --- |
+| BLE | Anuncios de dispositivos cercanos. Algunos equipos anuncian con poca frecuencia. |
+| GATT | Lecturas del enlace BLE, aproximadamente cada 0,3 s cuando se consigue conectar. |
+| CLS | Información de dispositivos emparejados de `system_profiler`. Una fila sin dBm puede corresponder a un equipo desconectado. |
+
+El RSSI mide la potencia recibida en dBm. Compara siempre las lecturas del mismo dispositivo y de la misma fuente. La pantalla usa la mediana de los últimos 4 segundos y compara esa ventana con los 8 segundos anteriores. Si no hay muestras recientes, conserva la última hasta 10 segundos. Después deja de mostrarla como actual. Los clics se silencian tras unos 4 segundos sin lecturas.
+
+Las distancias son orientativas. Las paredes, el metal y tu cuerpo pueden cambiar la lectura. Rapaz no conoce la dirección del objeto ni puede hacerlo sonar. Si el dispositivo deja de emitir, la señal puede perderse. Si cambia de identificador, vuelve a seleccionarlo.
+
+## Opciones y privacidad
+
+Pulsa `o`, navega con las flechas, cambia con Intro o espacio y cierra con Esc. Pulsa `?` para consultar la ayuda.
 
 <p align="center">
-  <img src="images/opciones.png" alt="Pantalla de opciones" width="80%">
+  <img src="images/opciones.png" alt="Opciones de idioma, sonido, tema y privacidad" width="80%">
 </p>
 
-
-| Opción             | Valores            | Qué hace                                              |
-| ------------------ | ------------------ | ----------------------------------------------------- |
-| `lang`             | `auto`/`es`/`en`   | Idioma de la interfaz                                 |
-| `sound`            | `true`/`false`     | Sonido **por defecto** al cazar (se cambia en vivo con `s`) |
-| `theme`            | `rapaz`/`aurora`/`alba`/`mono` | Tema visual                            |
-| `showUnnamed`      | `true`/`false`     | Ocultar las filas anónimas de solo UUID               |
-| `redact`           | `true`/`false`     | Enmascarar nombres (para grabar vídeo)               |
-| `tickMs`           | nº (150)           | Ritmo de repintado de la UI en ms                     |
-| `aliases`          | objeto             | Nombres de pantalla por dispositivo (ver abajo)      |
-
-Temas:
-
-- **rapaz** — oscuro con cian (el original)
-- **aurora** — oscuro con verdes y violetas
-- **alba** — claro, para salas luminosas o pantallas de día
-- **mono** — blanco y negro de alto contraste; la cercanía se lee como brillo
-
-### Alias de nombres
-
-Para que un dispositivo se muestre con otro nombre (tu seudónimo, por
-ejemplo, en vez del nombre real que emite), añade entradas a `aliases`:
-la clave es el nombre real en minúsculas (los espacios raros como el
-espacio duro de los Apple Watch se normalizan) y el valor, el que
-quieres ver:
+Las preferencias se guardan en texto claro en `~/.config/bluetooth-rapaz/config.json`. Si quieres usar alias, puedes editar el archivo con la aplicación cerrada. Los alias se aplican por nombre y pueden coincidir en varias filas.
 
 ```json
-"aliases": {
-  "apple watch de rafael": "Apple Watch de 686f6c61"
+{
+  "lang": "auto",
+  "sound": false,
+  "theme": "rapaz",
+  "showUnnamed": true,
+  "redact": false,
+  "tickMs": 150,
+  "aliases": {
+    "auriculares del salón": "Mis cascos"
+  }
 }
 ```
 
-## Ritmos de refresco
+- Elige `auto`, `es` o `en` y uno de los temas `rapaz`, `aurora`, `alba` o `mono`.
+- El refresco admite entre 75 y 1000 ms. El valor predeterminado es 150 ms.
 
-| Qué                        | Cada cuánto                                     |
-| -------------------------- | ----------------------------------------------- |
-| Anuncios BLE de la radio   | continuo (varios por segundo y dispositivo)     |
-| Eventos de lista           | 1 s por dispositivo (clásico: cada 2 s)          |
-| Lecturas GATT en caza      | 0,3 s (~3 Hz)                                   |
-| Sondéo clásico             | 0,4 s, pero solo cuenta valores nuevos (3-12 s) |
-| Repintado de la UI         | `tickMs` (150 ms por defecto)                   |
-| Valor mostrado             | mediana de los últimos 4 s                      |
-| Tendencia                  | últimos 4 s frente a los 8 s previos            |
+### Datos locales y seguridad
 
-## Cómo funciona
+Rapaz procesa los identificadores y las lecturas en memoria, sin telemetría ni historial de búsquedas. El modo privado oculta los datos en pantalla. El proceso de Bluetooth sigue usando el identificador para distinguir dos dispositivos con el mismo nombre.
 
-La señal RSSI (dBm, negativa) dice a qué distancia está el dispositivo:
-más cerca de cero = más cerca. Es un indicador **grueso** —muros, metal
-y cuerpos la atenúan— así que se trabaja con tendencia, no con lecturas
-sueltas:
+- El archivo de preferencias tiene permisos `0600`. Los alias pueden incluir nombres reales. Evita compartirlo.
+- Si actualizas desde la versión 0.1.0, revisa `~/.config/bluetooth-rapaz/devices.json`. Puede contener nombres y UUID. Rapaz ya no lo lee ni lo crea. Puedes borrarlo si quieres retirar esos datos.
+- Para comunicar un fallo de seguridad, usa **Security → Report a vulnerability** en GitHub si está disponible o solicita un canal privado. Indica las versiones de Rapaz, macOS y Bun. Evita adjuntar datos personales o la salida de `system_profiler`.
 
-| dBm        | Significado              |
-| ---------- | ------------------------ |
-| −45 o más  | a el alcance de la mano  |
-| −60        | misma mesa               |
-| −72        | misma habitación         |
-| −85        | lejos, o detrás de algo  |
+## Si algo falla
 
-Tres fuentes de señal, de mejor a peor calidad:
+| Síntoma | Qué hacer |
+| --- | --- |
+| Falta Bun o el helper | Ejecuta `./start.sh --doctor`. Instala Bun si falta y ejecuta `./install.sh`. |
+| SIN PERMISO | Comprueba el permiso de la terminal local del Mac y vuelve a abrirla. La demo sigue disponible. |
+| APAGADO | Enciende Bluetooth. La lista se reanuda y puedes volver a elegir el objetivo. |
+| La lista está vacía | Espera unos segundos, despierta el aparato y activa **Mostrar anónimos** en opciones. |
+| Sin lecturas | Acércate, comprueba que el aparato emite y elige su fila BLE si también aparece como clásico desconectado. |
+| Las opciones no se guardan | Comprueba los permisos del directorio de configuración y que el archivo no supere 64 KiB. |
 
-1. **Enlace GATT** — tras conectar por BLE, `readRSSI()` da lecturas
-   frescas ~3 veces por segundo. Es la buena.
-2. **Anuncios BLE** — pasivos; escasos porque Apple rota la dirección
-   de anuncio cada ~15 minutos.
-3. **Clásico** — `system_profiler`, por dirección pública estable.
-   macOS la cachea 3-12 s: solo cuenta un valor cuando cambia.
-
-El número mostrado es la **mediana** de los últimos 4 s (un reflejo no
-mueve la aguja), la **tendencia** compara los últimos 4 s contra los 8 s
-anteriores, y los **clics** aceleran de 1/s a 14/s entre −95 y −50 dBm.
-El silencio significa señal vieja, no que el dispositivo no esté.
-
-## Arquitectura
-
-```
-index.ts                UI (OpenTUI + Bun): survey, caza, i18n, ayuda
-src/                    i18n · lógica de señal · store · cliente · demo
-helper/ (SwiftPM)       rapaz-helper: CoreBluetooth + system_profiler
-test/                   pruebas headless de la UI y end-to-end real
-```
-
-La UI y la radio son procesos separados que hablan NDJSON por stdio
-(eventos de dispositivo/lectura/estado en un sentido; comandos
-`track`/`release`/`sound` en el otro). El binario vive en
-`helper/.build/release/rapaz-helper`.
+## Desarrollo y pruebas
 
 ```sh
-bun test            # pruebas headless de la UI (sin radio)
-bun test/real.ts    # prueba end-to-end con la radio real
+./install.sh --demo
+bun run check
+bun audit
+shellcheck start.sh install.sh
+
+# En macOS
+./install.sh
+swift test --package-path helper
+bun test/real.ts
+bun test/real.ts --classic
 ```
 
-## Limitaciones honestas
+`bun test` ejecuta las pruebas automáticas sin radio. `bun run check` añade la comprobación de tipos. Las dos últimas órdenes son voluntarias y requieren permiso. La primera exige al menos una lectura BLE con señal y comprueba la pantalla privada. La segunda busca una lectura de un equipo clásico que ya esté conectado. Ambas devuelven un código distinto de cero cuando no pueden confirmar el resultado.
 
-- Da **distancia, no dirección**: una antena no tiene rumbo. Camina
-  despacio y deja que la flecha trabaje.
-- Solo encuentra dispositivos **encendidos** y a ~10-20 m en interior
-  (menos a través de muros).
-- Los AirPods dentro del estuche con la tapa cerrada apenas emiten;
-  si están emparejados con otro aparato puede que ni anuncien.
-- No puede hacer sonar el dispositivo (eso es cosa de Encontrar).
-- El mismo aparato puede asomar como varias filas anónimas (Apple rota
-  direcciones); si trae nombre, se funden en una.
+La interfaz de [OpenTUI](https://opentui.com/) y el helper Swift se comunican mediante NDJSON por entrada y salida estándar. El helper vive en `helper/.build/release/rapaz-helper`. Para desarrollo, `--helper RUTA` ejecuta un binario local con los permisos del usuario. Usa únicamente código de confianza. Este parámetro se excluye con `--demo` y `--passive`.
 
-## Teclas
-
-| Tecla   | Acción                                  |
-| ------- | --------------------------------------- |
-| `j/k` `↑/↓` | elegir dispositivo                 |
-| `⏎`     | cazar el seleccionado                   |
-| `esc`   | volver a la lista                       |
-| `s`     | clics de proximidad on/off (persiste)   |
-| `o`     | opciones (idioma, sonido, tema...)      |
-| `i`     | cambiar idioma (es/en)                  |
-| `?`     | ayuda                                   |
-| `q`     | salir                                   |
+Consulta las novedades y los cambios de compatibilidad en el [historial de cambios](CHANGELOG.md).

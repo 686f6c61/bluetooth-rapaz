@@ -63,13 +63,14 @@ export function readingsSince(readings: Reading[], seconds: number, now: number)
   const out: Reading[] = []
   for (let i = readings.length - 1; i >= 0; i--) {
     if (readings[i]!.at < cutoff) break
-    out.unshift(readings[i]!)
+    out.push(readings[i]!)
   }
-  return out
+  return out.reverse()
 }
 
 /** Valor a mostrar: mediana de la ventana viva, o la última lectura. */
 export function liveRssi(readings: Reading[], now: number): number | null {
+  if (!isFresh(readings, now)) return null
   const recent = readingsSince(readings, LIVE_WINDOW, now)
   const med = median(recent.map(r => r.rssi))
   return med ?? (readings.length > 0 ? readings[readings.length - 1]!.rssi : null)
@@ -95,17 +96,6 @@ export function trendOf(readings: Reading[], now: number): Trend {
   if (a - b > TREND_THRESHOLD) return "warmer"
   if (a - b < -TREND_THRESHOLD) return "colder"
   return "steady"
-}
-
-const SPARK_LEVELS = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
-
-/** Chispa de las últimas N lecturas, una columna por lectura. */
-export function sparkline(readings: Reading[], maxPoints: number): string {
-  const tail = readings.slice(-maxPoints)
-  if (tail.length === 0) return ""
-  return tail
-    .map(r => SPARK_LEVELS[Math.round(fraction(r.rssi) * (SPARK_LEVELS.length - 1))])
-    .join("")
 }
 
 /** Barra de señal: caracteres llenos y vacíos (el color lo pone quien la pinta). */

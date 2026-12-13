@@ -1,5 +1,6 @@
 import CoreBluetooth
 import Foundation
+import RadioCore
 
 /// Tipos de mensaje Continuity que Apple mete en sus anuncios BLE.
 /// No llevan identidad: es lo que sabemos del dispositivo sin nombre.
@@ -26,7 +27,6 @@ struct Advertiser {
   var peak: Int?
   var last: Date = Date()
   var lastEmit: Date = .distantPast
-  var lastEmittedName: String?
 
   var kind: String {
     kinds.sorted().joined(separator: ",")
@@ -44,75 +44,48 @@ final class Tracker: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
   private var central: CBCentralManager!
   private var advertisers: [UUID: Advertiser] = [:]
-  private var classicSeen: [String: (device: ClassicDevice, lastEmit: Date)] = [:]
+  private var classicSeen = Set<String>()
+  private var polling = false
   private var recentReadings: [(rssi: Int, at: Date)] = []
-
-  // objetivo de caza
-  private var targetUUID: UUID?
-  private var targetName: String?
-  private var targetClassicAddress: String?
+  private var search = Search()
   private var targetPeripheral: CBPeripheral?
   private var linkTimer: Timer?
+  private var retryTimer: Timer?
+  private var retryDelay: TimeInterval = 1
+  private var lastLinkReading = Date.distantPast
   private var linkState: LinkState = .down
-
   private let clicker = Clicker()
-  private var soundOn = false
-  private var scanning = false
 
-  private var classicPollLastValue: Int?
-  private var classicThreadStarted = false
-
-  // MARK: - arranque
-
-  func start(id: String?, name: String?) {
+  func start(_ target: Target?, passive: Bool) {
+    search = Search(passive: passive)
+    search.select(target)
     central = CBCentralManager(delegate: self, queue: nil)
-    if let id { resolveTarget(id: id, name: name) }
-    else if let name { targetName = name }
-    Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+    Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
       self?.prune()
     }
-    Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-      self?.mergeClassic()
+    Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+      self?.pollClassic()
     }
   }
-
-  private func resolveTarget(id: String, name: String?) {
-    if id.hasPrefix("classic:") {
-      targetClassicAddress = String(id.dropFirst("classic:".count))
-      targetName = name
-      startClassicPolling()
-    } else if let uuid = UUID(uuidString: id) {
-      targetUUID = uuid
-      targetName = name
-      // sin radio encendida aún; connect() se intenta al encender
-    } else if let name {
-      targetName = name
-      if let cached = DeviceCache.peripheralID(for: name) { targetUUID = cached }
-      startClassicPolling()
-    }
-  }
-
-  // MARK: - comandos desde la UI
 
   func handleCommand(_ cmd: [String: Any]) {
-    guard let type = cmd["cmd"] as? String else { return }
-    switch type {
-    case "track":
-      let id = cmd["id"] as? String
-      let name = cmd["name"] as? String
+    switch cmd["cmd"] as? String {
+    case "track", "observe":
       releaseTarget()
-      recentReadings.removeAll()
-      resolveTarget(id: id ?? "", name: name)
-      Emit.event(["type": "target", "id": id ?? "", "name": name ?? NSNull()])
-      tryConnectCached()
-      if targetClassicAddress != nil || (name != nil && targetUUID == nil) {
-        startClassicPolling()
+      guard cmd["cmd"] as? String == (search.passive ? "observe" : "track"),
+            central.state == .poweredOn, let id = cmd["id"] as? String,
+            let target = Target(id: id) else {
+        Emit.event(["type": "target", "id": NSNull(), "name": NSNull()])
+        return
       }
+      search.select(target)
+      Emit.event(["type": "target", "id": id, "name": NSNull()])
+      if case .classic = target { pollClassic() }
+      else { connectSelected() }
     case "release":
       releaseTarget()
     case "sound":
-      let on = cmd["on"] as? Bool ?? false
-      soundOn = on
+      let on = cmd["on"] as? Bool == true && clicker != nil
       clicker?.setOn(on)
       Emit.event(["type": "sound", "on": on])
     default:
@@ -121,19 +94,22 @@ final class Tracker: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   }
 
   private func releaseTarget() {
+    search.select(nil)
+    linkTimer?.invalidate()
+    linkTimer = nil
+    retryTimer?.invalidate()
+    retryTimer = nil
+    retryDelay = 1
     if let p = targetPeripheral {
-      central.cancelPeripheralConnection(p)
+      p.delegate = nil
+      if central.state == .poweredOn { central.cancelPeripheralConnection(p) }
     }
     targetPeripheral = nil
-    targetUUID = nil
-    targetName = nil
-    targetClassicAddress = nil
-    classicPollLastValue = nil
+    lastLinkReading = .distantPast
+    recentReadings.removeAll()
     setLink(.down)
     clicker?.update(rssi: nil)
   }
-
-  // MARK: - estado de la radio
 
   func centralManagerDidUpdateState(_ c: CBCentralManager) {
     let name: String
@@ -146,57 +122,42 @@ final class Tracker: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     default: name = "unknown"
     }
     Emit.event(["type": "state", "bluetooth": name])
-
-    switch c.state {
-    case .poweredOn:
-      scan()
-      tryConnectCached()
-    case .poweredOff, .unauthorized:
-      setLink(.down)
-      if c.state == .unauthorized {
-        Emit.event([
-          "type": "error",
-          "message": "Bluetooth permission denied. System Settings > Privacy & Security > Bluetooth",
-        ])
-      }
-    default:
-      break
+    guard c.state == .poweredOn else {
+      releaseTarget()
+      advertisers.removeAll()
+      classicSeen.removeAll()
+      return
     }
+
+    c.scanForPeripherals(
+      withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+    connectSelected()
+    pollClassic()
   }
 
-  private func scan() {
-    guard !scanning else { return }
-    scanning = true
-    central.scanForPeripherals(
-      withServices: nil,
-      options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
-  }
-
-  /// Un objetivo recordado puede conectarse antes de ver un anuncio:
-  /// la diferencia entre un arranque de 2s y uno de 30s.
-  private func tryConnectCached() {
-    guard central.state == .poweredOn, targetPeripheral == nil, let id = targetUUID
-    else { return }
-    if let p = central.retrievePeripherals(withIdentifiers: [id]).first {
-      adopt(p)
-    }
+  private func connectSelected() {
+    guard central.state == .poweredOn, targetPeripheral == nil,
+          case .ble(let id) = search.target, search.canConnect(id),
+          let p = central.retrievePeripherals(withIdentifiers: [id]).first else { return }
+    adopt(p)
   }
 
   private func adopt(_ p: CBPeripheral) {
+    guard retryTimer == nil, targetPeripheral == nil, search.canConnect(p.identifier)
+    else { return }
     targetPeripheral = p
     p.delegate = self
     central.connect(p, options: nil)
   }
-
-  // MARK: - descubrimiento
 
   func centralManager(
     _ c: CBCentralManager, didDiscover p: CBPeripheral,
     advertisementData d: [String: Any], rssi RSSI: NSNumber
   ) {
     let r = RSSI.intValue
-    guard r < 0, r > -127 else { return }
-
+    guard c.state == .poweredOn, validRSSI(r) else { return }
+    let selected = search.target == .ble(p.identifier)
+    guard selected || advertisers.count < 1024 || advertisers[p.identifier] != nil else { return }
     var a = advertisers[p.identifier] ?? Advertiser(id: p.identifier)
     let advName = d[CBAdvertisementDataLocalNameKey] as? String ?? p.name
     if let advName, !advName.isEmpty { a.name = advName }
@@ -207,169 +168,146 @@ final class Tracker: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     a.last = Date()
     advertisers[p.identifier] = a
 
-    // ¿es el objetivo? (los anuncios con nombre son escasos: rótalo cada 15 min)
-    if let n = a.name, let want = targetName,
-       n.localizedCaseInsensitiveContains(want) {
-      if targetUUID == nil {
-        targetUUID = p.identifier
-        DeviceCache.store(p.identifier, for: want)
+    if selected {
+      if linkState != .live || a.last.timeIntervalSince(lastLinkReading) > liveWindow {
+        noteReading(r, source: "advert")
       }
-      noteReading(r, source: "advert")
-      if targetPeripheral?.identifier != p.identifier, targetClassicAddress == nil {
-        adopt(p)
-      }
-    } else if p.identifier == targetUUID {
-      noteReading(r, source: "advert")
-      if targetPeripheral == nil { adopt(p) }
+      adopt(p)
     }
   }
 
   func centralManager(_ c: CBCentralManager, didConnect p: CBPeripheral) {
+    guard c.state == .poweredOn, p === targetPeripheral, search.target == .ble(p.identifier)
+    else {
+      if c.state == .poweredOn { c.cancelPeripheralConnection(p) }
+      return
+    }
+    retryDelay = 1
     setLink(.live)
     linkTimer?.invalidate()
-    linkTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in
+    linkTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+      guard let self, self.targetPeripheral === p, p.state == .connected else { return }
       p.readRSSI()
     }
   }
 
-  /// CoreBluetooth deja un connect insatisfecho pendiente indefinidamente:
-  /// reemitirlo es, completo, la estrategia de reconexión.
   func centralManager(
     _ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?
   ) {
-    linkTimer?.invalidate()
-    linkTimer = nil
-    if p.identifier == targetUUID {
-      setLink(.classic)
-      c.connect(p, options: nil)
-    }
+    retry(p)
   }
 
   func centralManager(
     _ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?
   ) {
-    if p.identifier == targetUUID {
-      setLink(.classic)
-      c.connect(p, options: nil)
+    retry(p)
+  }
+
+  private func retry(_ p: CBPeripheral) {
+    guard targetPeripheral === p, search.target == .ble(p.identifier) else { return }
+    linkTimer?.invalidate()
+    linkTimer = nil
+    p.delegate = nil
+    targetPeripheral = nil
+    setLink(.down)
+    guard central.state == .poweredOn else { return }
+    retryTimer = Timer.scheduledTimer(withTimeInterval: retryDelay, repeats: false) { [weak self] _ in
+      self?.retryTimer = nil
+      self?.connectSelected()
     }
+    retryDelay = min(16, retryDelay * 2)
   }
 
   func peripheral(_ p: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
-    guard error == nil, p.identifier == targetUUID else { return }
+    guard error == nil, targetPeripheral === p, linkState == .live,
+          search.target == .ble(p.identifier) else { return }
     noteReading(RSSI.intValue, source: "link")
   }
 
-  private func setLink(_ s: LinkState) {
-    guard s != linkState else { return }
-    linkState = s
-    Emit.event(["type": "link", "state": s.rawValue])
+  private func setLink(_ state: LinkState) {
+    guard state != linkState else { return }
+    linkState = state
+    Emit.event(["type": "link", "state": state.rawValue])
   }
 
-  // MARK: - lecturas
-
   private func noteReading(_ rssi: Int, source: String) {
+    guard search.target != nil, validRSSI(rssi) else { return }
     let now = Date()
+    if source == "link" { lastLinkReading = now }
     recentReadings.append((rssi, now))
-    while let first = recentReadings.first, now.timeIntervalSince(first.at) > liveWindow {
+    while let first = recentReadings.first,
+          now.timeIntervalSince(first.at) > liveWindow || recentReadings.count > 256 {
       recentReadings.removeFirst()
     }
     Emit.event([
       "type": "reading", "rssi": rssi, "source": source, "at": now.timeIntervalSince1970,
     ])
-    // clics desde la mediana de la ventana viva
     let sorted = recentReadings.map(\.rssi).sorted()
     clicker?.update(rssi: sorted[sorted.count / 2])
   }
 
-  // MARK: - clásico (system_profiler)
-
-  /// macOS sirve un RSSI cacheado entre sus propias actualizaciones
-  /// (3-12 s): solo un valor distinto del anterior es una medición.
-  private func startClassicPolling() {
-    guard !classicThreadStarted else { return }
-    classicThreadStarted = true
-    Thread.detachNewThread { [weak self] in
-      while true {
+  /// Un único sondeo en curso. Solo la consulta externa se ejecuta en segundo plano.
+  private func pollClassic() {
+    guard central.state == .poweredOn, !polling else { return }
+    polling = true
+    let generation = search.generation
+    DispatchQueue.global(qos: .utility).async { [weak self] in
+      let snapshot = Classic.devices()
+      DispatchQueue.main.async { [weak self] in
         guard let self else { return }
-        let wantsClassic = self.targetClassicAddress != nil
-          || (self.targetName != nil && self.linkState != .live)
-        if wantsClassic {
-          let device: ClassicDevice?
-          if let addr = self.targetClassicAddress {
-            device = Classic.find(address: addr)
-          } else if let name = self.targetName {
-            device = Classic.find(nameContains: name)
-          } else {
-            device = nil
-          }
-          DispatchQueue.main.async {
-            if let device {
-              if self.targetName == nil, !device.name.isEmpty {
-                self.targetName = device.name
-              }
-              if let rssi = device.rssi, rssi != self.classicPollLastValue {
-                self.classicPollLastValue = rssi
-                self.setLink(.classic)
-                self.noteReading(rssi, source: "classic")
-              } else {
-                self.setLink(.classic)
-              }
-            } else {
-              self.setLink(.down)
-            }
-          }
-        }
-        Thread.sleep(forTimeInterval: 0.4)
+        self.polling = false
+        guard self.central.state == .poweredOn, self.search.generation == generation,
+              let snapshot else { return }
+        self.mergeClassic(snapshot, generation: generation)
       }
     }
   }
 
-  /// Los emparejados entran en la lista aunque no emitan anuncios.
-  private func mergeClassic() {
-    for d in Classic.devices() {
-      let id = "classic:" + d.address
-      classicSeen[id] = (d, Date())
+  private func mergeClassic(_ devices: [ClassicDevice], generation: Int) {
+    let current = Set(devices.map(\.id))
+    for id in classicSeen.subtracting(current) {
+      Emit.event(["type": "devicegone", "id": id])
+    }
+    classicSeen = current
+    for d in devices {
       Emit.event(devicePayload(
-        id: id, name: d.name, kind: kindForName(d.name), rssi: d.rssi,
+        id: d.id, name: d.name, kind: kindForName(d.name), rssi: d.rssi,
         smoothed: d.rssi.map(Double.init), peak: d.rssi, source: "classic",
-        address: d.address, connected: d.connected, isClassic: true))
+        address: d.address, connected: d.connected, isClassic: true, lastSeen: Date()))
+    }
+    guard case .classic(let address) = search.target else { return }
+    let device = devices.first { $0.address == address }
+    setLink(device?.connected == true ? .classic : .down)
+    if let rssi = search.sample(device, generation: generation) {
+      noteReading(rssi, source: "classic")
     }
   }
-
-  // MARK: - poda y emisión de la lista
 
   private func prune() {
     let now = Date()
-    for (id, a) in advertisers where now.timeIntervalSince(a.last) > advertiserTTL {
-      advertisers.removeValue(forKey: id)
-      if id != targetUUID {
+    if let last = recentReadings.last, now.timeIntervalSince(last.at) > liveWindow {
+      recentReadings.removeAll()
+      clicker?.update(rssi: nil)
+    }
+    for (id, var a) in advertisers {
+      if now.timeIntervalSince(a.last) > advertiserTTL {
+        advertisers.removeValue(forKey: id)
         Emit.event(["type": "devicegone", "id": id.uuidString])
+      } else if a.last > a.lastEmit {
+        a.lastEmit = now
+        advertisers[id] = a
+        Emit.event(devicePayload(
+          id: id.uuidString, name: a.name,
+          kind: a.kind.isEmpty ? kindForName(a.name ?? "") : a.kind,
+          rssi: a.rssi, smoothed: a.smoothed, peak: a.peak, source: "advert",
+          address: nil, connected: false, isClassic: false, lastSeen: a.last))
       }
     }
-    // reemitir dispositivos vivos a ritmo contenido
-    for a in advertisers.values {
-      emitAdvertiserThrottled(a)
-    }
-  }
-
-  /// Como mucho un evento por dispositivo y segundo: la EMA apenas cambia
-  /// en menos, y la lista no necesita más para ordenarse bien.
-  private func emitAdvertiserThrottled(_ a: Advertiser) {
-    guard Date().timeIntervalSince(a.lastEmit) > 1.0 else { return }
-    var copy = a
-    copy.lastEmit = Date()
-    copy.lastEmittedName = a.name
-    advertisers[a.id] = copy
-    Emit.event(devicePayload(
-      id: a.id.uuidString, name: a.name,
-      kind: a.kind.isEmpty ? kindForName(a.name ?? "") : a.kind,
-      rssi: a.rssi, smoothed: a.smoothed, peak: a.peak, source: "advert",
-      address: nil, connected: false, isClassic: false))
   }
 
   private func devicePayload(
     id: String, name: String?, kind: String, rssi: Int?, smoothed: Double?,
-    peak: Int?, source: String, address: String?, connected: Bool, isClassic: Bool
+    peak: Int?, source: String, address: String?, connected: Bool, isClassic: Bool, lastSeen: Date
   ) -> [String: Any] {
     [
       "type": "device",
@@ -381,7 +319,7 @@ final class Tracker: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         "smoothed": smoothed.map { ($0 * 10).rounded() / 10 } ?? NSNull(),
         "peak": peak ?? NSNull(),
         "source": source,
-        "lastSeen": Date().timeIntervalSince1970,
+        "lastSeen": lastSeen.timeIntervalSince1970,
         "address": address ?? NSNull(),
         "connected": connected,
         "isClassic": isClassic,

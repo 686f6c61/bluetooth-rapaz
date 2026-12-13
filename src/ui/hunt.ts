@@ -13,21 +13,11 @@ import {
 } from "@opentui/core"
 import type { Store } from "../store"
 import { aliasName, type Config } from "../config"
-import { coach, type CoachColor } from "../coach"
-import { BANDS, bandIndex, isFresh, liveRssi, trendOf } from "../signal"
+import { coach } from "../coach"
+import { BANDS, bandIndex, liveRssi, trendOf } from "../signal"
 import type { I18n } from "../i18n"
-import { colors } from "./theme"
-import { dotChip, rowLR, signalBar, spark, st } from "./components"
-
-const BAND_VIEW_COLORS = [colors.good, colors.good, colors.warn, colors.hot, colors.bad]
-
-const COACH_COLORS: Record<CoachColor, string> = {
-  good: colors.good,
-  bad: colors.bad,
-  warn: colors.warn,
-  dim: colors.dim,
-  accent: colors.accent,
-}
+import { bandColor, colors } from "./theme"
+import { ellipsize, widthOf, dotChip, rowLR, signalBar, spark, st } from "./components"
 
 export class HuntView {
   box: BoxRenderable
@@ -43,6 +33,7 @@ export class HuntView {
   private infoLine: TextRenderable
   private hintLine: TextRenderable
 
+  private width = 80
   private lastBigText = ""
   private lastBigColor = ""
 
@@ -93,15 +84,22 @@ export class HuntView {
   }
 
   layout(width: number, height: number): void {
+    this.width = width
     this.box.position = "absolute"
     this.box.left = 1
     this.box.top = 2
     this.box.width = Math.max(20, width - 2)
     this.box.height = Math.max(6, height - 3)
-    this.box.paddingTop = 1
+    const margin = height >= 28 ? 1 : 0
+    this.box.paddingTop = margin
+    this.coachMsg.marginTop = 1
+    this.coachSub.marginBottom = margin
+    this.hintLine.visible = height >= 23 && width >= 80
+    this.big.visible = height >= 21
+    this.sparkLine.visible = height >= 17
 
-    this.big.marginTop = 1
-    this.unitLine.marginTop = 1
+    this.big.marginTop = margin
+    this.unitLine.marginTop = margin
     this.bar.width = Math.max(16, width - 16)
     this.scale.width = Math.max(16, width - 16)
     this.trendLine.marginTop = 1
@@ -111,63 +109,56 @@ export class HuntView {
   }
 
   update(): void {
-    const w = this.box.width ?? 80
+    const w = Math.max(20, this.width - 2)
     const now = Date.now() / 1000
     const hunt = this.store.hunt
     const readings = hunt.readings
 
     // --- título: nombre del objetivo y estado del enlace
-    const device = this.store.targetDevice()
-    const rawName = aliasName(this.cfg, hunt.targetName ?? device?.name ?? null) ?? "…"
-    const name =
-      this.cfg.redact && rawName !== "…"
-        ? device?.kind && device.kind !== "unknown"
-          ? device.kind
-          : this.i18n.t("redact.device")
-        : rawName
+    const id = hunt.targetId!
+    const label = this.store.label(id)
+    const display = this.cfg.redact
+      ? this.i18n.t("redact.device")
+      : (aliasName(this.cfg, hunt.targetName) ?? id.slice(0, 10))
+    const name = label + " " + display
     const linkColor =
       hunt.link === "live" ? colors.good : hunt.link === "classic" ? colors.warn : colors.faint
+    const passive = this.store.passive && !id.startsWith("classic:")
+    const right = dotChip(this.i18n.t(passive ? "link.passive" : "link." + hunt.link), linkColor)
     const left = st(
       fg(colors.accent)("Bluetooth Rapaz"),
       fg(colors.rule)("  ─  "),
-      bold(fg(colors.text)(name)),
+      bold(fg(colors.text)(ellipsize(name, w - widthOf(right) - 22))),
     )
-    const right = dotChip(this.i18n.t("link." + hunt.link), linkColor)
     this.title.content = rowLR(left, right, w)
 
     // --- el guía: instrucción grande + contexto de metros
-    const advice = coach(readings, now, name)
-    const coachColor = COACH_COLORS[advice.color]
-    const msg = this.i18n.t(advice.messageKey, advice.params)
-    const sub = advice.subKey ? this.i18n.t(advice.subKey, advice.params) : null
+    const advice = coach(readings, now)
+    const coachColor = colors[advice.color]
+    const waiting = !readings.length && now - hunt.startedAt >= 8
+    const msg = this.i18n.t(waiting ? "coach.silent" : advice.messageKey)
+    const sub = advice.subKey ? this.i18n.t(advice.subKey) : null
     this.coachMsg.content = st(
-      advice.state === "found" ? bold(fg(coachColor)("  " + msg + "  ")) : bold(fg(coachColor)(msg)),
+      advice.state === "found"
+        ? bold(fg(coachColor)("  " + msg + "  "))
+        : bold(fg(coachColor)(msg)),
     )
     this.coachSub.content = sub ? st(fg(colors.dim)(sub)) : st()
-    this.coachMsg.marginTop = 1
-    this.coachSub.marginBottom = 1
 
     // --- señal en grande (mediana de la ventana viva)
     const live = liveRssi(readings, now)
-    const fresh = isFresh(readings, now)
-    const barW = this.bar.width ?? 40
+    const barW = Math.max(16, this.width - 16)
 
     if (live === null) {
-      this.setBig("···", colors.faint)
+      this.setBig("---", colors.faint)
       this.unitLine.content = st(fg(colors.faint)(this.i18n.t("hunt.nosignal")))
       this.bar.content = st(fg(colors.rule)("·".repeat(barW)))
     } else {
       const band = bandIndex(live)
-      const color = BAND_VIEW_COLORS[band] ?? colors.dim
+      const color = bandColor(band)
       this.setBig(String(live), color)
-      const label = fresh
-        ? bold(fg(color)(this.i18n.t(BANDS[band]!.key)))
-        : fg(colors.warn)(this.i18n.t("hunt.nosignal"))
-      this.unitLine.content = st(
-        fg(colors.dim)("dBm"),
-        fg(colors.rule)("  ·  "),
-        label,
-      )
+      const label = bold(fg(color)(this.i18n.t(BANDS[band]!.key)))
+      this.unitLine.content = st(fg(colors.dim)(live + " dBm"), fg(colors.rule)("  ·  "), label)
       this.bar.content = signalBar(live, barW)
     }
 
@@ -213,13 +204,14 @@ export class HuntView {
     }
     parts.push(
       st(
-        this.store.soundOn
-          ? dotChip(this.i18n.t("hunt.sound.on"), colors.good)
-          : dotChip(this.i18n.t("hunt.sound.off"), colors.faint),
+        this.store.demo && process.platform !== "darwin"
+          ? dotChip(this.i18n.t("hunt.sound.demo"), colors.faint)
+          : this.store.soundOn
+            ? dotChip(this.i18n.t("hunt.sound.on"), colors.good)
+            : dotChip(this.i18n.t("hunt.sound.off"), colors.faint),
       ),
     )
-    this.infoLine.content =
-      parts.length > 0 ? joinParts(parts) : st(fg(colors.faint)("…"))
+    this.infoLine.content = parts.length > 0 ? joinParts(parts) : st(fg(colors.faint)("…"))
 
     this.hintLine.content = st(fg(colors.faint)(this.i18n.t("hunt.hint")))
   }

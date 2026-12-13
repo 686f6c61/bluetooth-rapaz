@@ -1,7 +1,34 @@
-# Changelog
+# Historial de cambios
 
-Los formatos y el esfuerzo siguen [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/),
-y el proyecto se rige por [SemVer](https://semver.org/lang/es/).
+Este proyecto sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el [versionado semántico](https://semver.org/lang/es/).
+
+## [0.2.0] — En preparación
+
+### Añadido
+
+- Con `--passive` puedes seguir anuncios BLE sin abrir una conexión GATT. Combínalo con `--redact` para compartir pantalla sin mostrar nombres, alias, direcciones ni UUID.
+- Cada dispositivo recibe un número temporal que aparece tanto en la lista como en la búsqueda.
+- `--doctor` comprueba la instalación sin activar la radio. También se incluyen `--help`, `--version` e indicaciones para resolver problemas de permisos.
+- El README muestra una búsqueda real en macOS con la vista privada activada.
+
+### Corregido
+
+- Al arrancar, el cursor pasa a la primera fila con señal si solo habían aparecido equipos emparejados sin lectura. Si ya elegiste una fila, Rapaz conserva tu selección.
+- Intro abre el dispositivo que aparece seleccionado aunque cambie el orden, se oculten anónimos o varios dispositivos compartan nombre.
+- Al detener una búsqueda se liberan las conexiones y los temporizadores. Las lecturas antiguas caducan y al volver a encender Bluetooth se reanuda el escaneo.
+- La consulta de equipos clásicos se ejecuta en segundo plano. La portada cabe en una terminal de 80×24 y la demo funciona en Linux sin Swift.
+
+### Seguridad y privacidad
+
+- Rapaz limita el tamaño de los mensajes, valida los datos recibidos y filtra caracteres de control antes de mostrar texto en la terminal.
+- Las preferencias se escriben de forma atómica con permisos privados. Rapaz deja de guardar nombres y UUID en `devices.json`. Si actualizas desde 0.1.0, puedes eliminar la caché anterior siguiendo el [README](README.md#datos-locales-y-seguridad).
+- La instalación usa las versiones fijadas en `bun.lock` y desactiva los scripts de los paquetes. Bun se instala por separado.
+
+### Compatibilidad y desarrollo
+
+- Bun 1.4.0 o posterior. Probado con Bun 1.4.5, OpenTUI 0.9.17 y TypeScript 7.0.2.
+- El ejecutable Swift selecciona por identificador con `track --id`. Se retira `--name` para evitar ambigüedades.
+- Se incorporan pruebas de Bun y Swift, comprobaciones para Linux y macOS en GitHub Actions y actualizaciones de Dependabot.
 
 ## [0.1.0] — 2026-08-15
 

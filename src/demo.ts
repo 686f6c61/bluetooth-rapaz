@@ -5,7 +5,8 @@
  */
 
 import type { DeviceInfo, Feeder, HelperCommand, HelperEvent, RssiSource } from "./protocol"
-import { liveRssi } from "./signal"
+import { existsSync } from "node:fs"
+import { clamp, ema, liveRssi } from "./signal"
 
 interface FakeDevice {
   info: DeviceInfo
@@ -21,11 +22,7 @@ interface FakeDevice {
 
 const TINK = "/System/Library/Sounds/Tink.aiff"
 
-function clamp(v: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, v))
-}
-
-export function createDemoFeeder(onEvent: (ev: HelperEvent) => void): Feeder {
+export function createDemoFeeder(onEvent: (ev: HelperEvent) => void, passive = false): Feeder {
   const now = () => Date.now() / 1000
 
   const mk = (
@@ -58,8 +55,8 @@ export function createDemoFeeder(onEvent: (ev: HelperEvent) => void): Feeder {
   })
 
   const fakes: FakeDevice[] = [
-    mk("11111111-2222-3333-4444-555555555555", "iPhone de 686f6c61", "Teléfono", -62),
-    mk("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "AirPods Pro de 686f6c61", "Auriculares", -55),
+    mk("11111111-2222-3333-4444-555555555555", "iPhone de viaje", "Teléfono", -62),
+    mk("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "AirPods Pro de viaje", "Auriculares", -55),
     mk("12345678-1234-5678-1234-567812345678", "Galaxy Watch 6", "Reloj", -74),
     mk("abcdef01-2345-6789-abcd-ef0123456789", "Mi Band 8", "Pulsera", -86),
     mk("classic:AA:BB:CC:DD:EE:FF", "Magic Keyboard", "Teclado (emparejado)", -52, {
@@ -73,7 +70,10 @@ export function createDemoFeeder(onEvent: (ev: HelperEvent) => void): Feeder {
   let trackedId: string | null = null
   let trackingSince = 0
   let soundOn = false
-  let timers: ReturnType<typeof setTimeout>[] = []
+  let clickTimer: ReturnType<typeof setTimeout> | undefined
+  let linkTimer: ReturnType<typeof setTimeout> | undefined
+  let latest: number | null = null
+  const canPlay = process.platform === "darwin" && existsSync("/usr/bin/afplay") && existsSync(TINK)
   let intervals: ReturnType<typeof setInterval>[] = []
   let stopped = false
 
@@ -82,7 +82,9 @@ export function createDemoFeeder(onEvent: (ev: HelperEvent) => void): Feeder {
   }
 
   const walk = (d: FakeDevice, t: number): void => {
-    const d1 = d.info.isClassic ? 0 : d.drift * Math.sin((t / d.driftPeriod) * Math.PI * 2 + d.phase)
+    const d1 = d.info.isClassic
+      ? 0
+      : d.drift * Math.sin((t / d.driftPeriod) * Math.PI * 2 + d.phase)
     // El objetivo "se mueve por casa" más rápido, para ver la flecha trabajar.
     const targetBoost = trackedId === d.info.id ? 1.6 : 1
     const target = clamp(d.base + d1 * targetBoost, -95, -42)
@@ -90,10 +92,11 @@ export function createDemoFeeder(onEvent: (ev: HelperEvent) => void): Feeder {
     const rssi = Math.round(clamp(target + noise, -100, -35))
     const prev = d.info.smoothed
     d.info.rssi = rssi
-    d.info.smoothed = prev === null ? rssi : prev * 0.7 + rssi * 0.3
+    d.info.smoothed = ema(prev, rssi)
     if (d.info.peak === null || rssi > d.info.peak) d.info.peak = rssi
     d.info.lastSeen = now()
-    if (trackedId === d.info.id) d.info.source = trackingSince > 0 ? "link" : "advert"
+    if (!d.info.isClassic)
+      d.info.source = trackedId === d.info.id && trackingSince > 0 ? "link" : "advert"
   }
 
   const maybeEmitDevice = (d: FakeDevice, t: number, force = false): void => {
@@ -117,17 +120,22 @@ export function createDemoFeeder(onEvent: (ev: HelperEvent) => void): Feeder {
     return SLOWEST - ramp * (SLOWEST - FASTEST)
   }
 
-  function click(rssi: number): void {
-    if (stopped || !soundOn) return
-    Bun.spawn(["afplay", TINK], { stdout: "ignore", stderr: "ignore" })
-    const t = setTimeout(() => click(rssi), clickInterval(rssi) * 1000)
-    timers.push(t)
+  function click(): void {
+    clickTimer = undefined
+    if (stopped || !soundOn || latest === null || !canPlay) return
+    try {
+      Bun.spawn(["/usr/bin/afplay", TINK], { stdout: "ignore", stderr: "ignore" })
+      clickTimer = setTimeout(click, clickInterval(latest) * 1000)
+    } catch {
+      emit({ type: "sound", on: false })
+      soundOn = false
+    }
   }
 
-  function restartClicks(rssi: number | null): void {
-    timers.forEach(clearTimeout)
-    timers = []
-    if (soundOn && rssi !== null) click(rssi)
+  function silence(): void {
+    clearTimeout(clickTimer)
+    clickTimer = undefined
+    latest = null
   }
 
   const trackedReadings: { rssi: number; at: number; source: RssiSource }[] = []
@@ -137,21 +145,20 @@ export function createDemoFeeder(onEvent: (ev: HelperEvent) => void): Feeder {
     const d = fakes.find(f => f.info.id === trackedId)
     if (!d) return
     const rssi = d.info.rssi ?? d.info.smoothed ?? -80
-    const source: RssiSource = d.info.isClassic ? "classic" : "link"
+    const source: RssiSource = d.info.isClassic ? "classic" : trackingSince ? "link" : "advert"
     trackedReadings.push({ rssi, at: now(), source })
     while (trackedReadings.length > 400) trackedReadings.shift()
     emit({ type: "reading", rssi, source, at: now() })
     if (soundOn) {
-      const live = liveRssi(trackedReadings, now())
-      restartClicks(live)
+      latest = liveRssi(trackedReadings, now())
+      if (!clickTimer) click()
     }
   }
 
   return {
     start() {
-      setTimeout(() => {
-        emit({ type: "state", bluetooth: "poweredOn" })
-      }, 400)
+      emit({ type: "state", bluetooth: "poweredOn" })
+      for (const d of fakes) maybeEmitDevice(d, now(), true)
 
       // Tick de radio: deambular + emitir dispositivos.
       intervals.push(
@@ -173,9 +180,7 @@ export function createDemoFeeder(onEvent: (ev: HelperEvent) => void): Feeder {
     send(cmd: HelperCommand) {
       switch (cmd.cmd) {
         case "track": {
-          const d =
-            fakes.find(f => f.info.id === cmd.id) ??
-            fakes.find(f => f.info.name?.toLowerCase().includes((cmd.name ?? "").toLowerCase()))
+          const d = fakes.find(f => f.info.id === cmd.id)
           if (!d) {
             emit({ type: "target", id: null, name: null })
             return
@@ -184,8 +189,9 @@ export function createDemoFeeder(onEvent: (ev: HelperEvent) => void): Feeder {
           trackingSince = 0
           trackedReadings.length = 0
           emit({ type: "target", id: d.info.id, name: d.info.name })
+          if (passive && !d.info.isClassic) break
           // El enlace tarda un poco en levantarse, como un connect() real.
-          setTimeout(() => {
+          linkTimer = setTimeout(() => {
             if (trackedId !== d.info.id || stopped) return
             trackingSince = now()
             emit({ type: "link", state: d.info.isClassic ? "classic" : "live" })
@@ -193,15 +199,16 @@ export function createDemoFeeder(onEvent: (ev: HelperEvent) => void): Feeder {
           break
         }
         case "release": {
+          clearTimeout(linkTimer)
           trackedId = null
-          restartClicks(null)
+          silence()
           emit({ type: "link", state: "down" })
           break
         }
         case "sound": {
           soundOn = cmd.on
           emit({ type: "sound", on: cmd.on })
-          if (!cmd.on) restartClicks(null)
+          if (!cmd.on) silence()
           break
         }
       }
@@ -209,9 +216,9 @@ export function createDemoFeeder(onEvent: (ev: HelperEvent) => void): Feeder {
 
     stop() {
       stopped = true
-      timers.forEach(clearTimeout)
+      clearTimeout(linkTimer)
+      silence()
       intervals.forEach(clearInterval)
-      timers = []
       intervals = []
     },
   }

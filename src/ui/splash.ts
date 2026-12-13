@@ -31,11 +31,11 @@ const BIRD = [
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const
 
 /** Duración del llenado de la barra, en ms. */
-const FILL_MS = 2600
+const FILL_MS = 1250
 /** Tiempo mínimo de portada, en ms. */
-export const SPLASH_MIN_MS = 3000
+export const SPLASH_MIN_MS = 1400
 /** Techo de la portada cuando no aparece nada, en ms. */
-export const SPLASH_MAX_MS = 6500
+export const SPLASH_MAX_MS = 3000
 
 export class SplashView {
   box: BoxRenderable
@@ -60,6 +60,7 @@ export class SplashView {
       position: "absolute",
       flexDirection: "column",
       alignItems: "center",
+      justifyContent: "center",
       zIndex: 200,
       ...(colors.bg ? { backgroundColor: colors.bg } : {}),
     })
@@ -96,7 +97,10 @@ export class SplashView {
     this.box.top = 0
     this.box.width = width
     this.box.height = height
-    this.bird = BIRD
+    this.big.font = height >= 30 && width >= 70 ? "huge" : "block"
+    this.big.visible = height >= 24 && width >= 45
+    this.tagLine.visible = width >= 48
+    this.bird = height >= 18 ? BIRD : []
     for (let i = 0; i < this.birdLines.length; i++) {
       this.birdLines[i]!.visible = i < this.bird.length
     }
@@ -105,7 +109,7 @@ export class SplashView {
     this.titleLine.marginTop = 1
     this.tagLine.marginTop = 0
     this.progress.marginTop = 1
-    this.statusLine.marginTop = 1
+    this.statusLine.marginTop = height === 24 ? 0 : 1
     this.skipLine.marginTop = 0
   }
 
@@ -113,6 +117,8 @@ export class SplashView {
 
   update(elapsedMs: number): void {
     this.frame++
+    this.big.color = colors.accent
+    this.box.backgroundColor = colors.bg ?? colors.panel
 
     // todas las líneas al mismo ancho: si no, el centrado por línea
     // desalinea el dibujo columna a columna
@@ -124,17 +130,16 @@ export class SplashView {
     this.titleLine.content = st(
       bold(fg(colors.text)("Bluetooth Rapaz ")),
       fg(colors.dim)("v" + VERSION),
+      this.store.demo ? fg(colors.accent2)("  [DEMO]") : null,
     )
     this.tagLine.content = st(fg(colors.faint)(this.i18n.t("app.tagline")))
 
     // barra de progreso: llena en FILL_MS y se queda llena
     const width = 30
-    const frac = Math.min(1, elapsedMs / FILL_MS)
+    const frac = Math.max(0, Math.min(1, elapsedMs / FILL_MS))
     const filled = Math.round(frac * width)
     const bar =
-      "█".repeat(Math.max(0, filled - 1)) +
-      (filled > 0 ? "▌" : "") +
-      "·".repeat(width - filled)
+      "█".repeat(Math.max(0, filled - 1)) + (filled > 0 ? "▌" : "") + "·".repeat(width - filled)
     this.progress.content = st(fg(colors.accent)(bar))
 
     const devices = this.store.devices.size
@@ -145,10 +150,7 @@ export class SplashView {
           ? this.i18n.t("splash.radio")
           : this.i18n.t("splash.scan")
     const spinner = SPINNER[this.frame % SPINNER.length] ?? "⠋"
-    this.statusLine.content = st(
-      fg(colors.accent)(spinner),
-      fg(colors.dim)("  " + msg),
-    )
+    this.statusLine.content = st(fg(colors.accent)(spinner), fg(colors.dim)("  " + msg))
 
     this.skipLine.content = st(
       fg(colors.faint)(this.i18n.t(this.replay ? "splash.back" : "splash.skip")),

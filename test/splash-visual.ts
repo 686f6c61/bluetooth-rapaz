@@ -4,7 +4,7 @@ import { Store } from "../src/store"
 import { createDemoFeeder } from "../src/demo"
 import { App } from "../src/ui/app"
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
-const config = { lang: "es", sound: false, theme: "rapaz", showUnnamed: true, redact: false, tickMs: 150, aliases: {} }
+const config = { lang: "es" as const, sound: false, theme: "rapaz", showUnnamed: true, redact: false, tickMs: 150, aliases: {} }
 const setup = await createTestRenderer({ width: 100, height: 30 })
 const store = new Store()
 const feeder = createDemoFeeder(ev => store.applyEvent(ev))

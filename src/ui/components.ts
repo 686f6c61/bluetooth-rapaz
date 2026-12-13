@@ -13,7 +13,6 @@ import {
   isStyledText,
   parseColor,
   stringToStyledText,
-  t,
 } from "@opentui/core"
 import type { TextChunk } from "@opentui/core"
 import type { Reading } from "../signal"
@@ -81,36 +80,25 @@ export function spark(readings: Reading[], maxPoints: number): StyledText {
 
 /** Regla horizontal con el título centrado sobre ella y texto a la
  * derecha: el clásico ── TÍTULO ────── detalle ── de las TUI cuidadas. */
-export function rule(
-  width: number,
-  title?: string,
-  titleColor?: string,
-  right?: Part,
-): StyledText {
+export function rule(width: number, title?: string, titleColor?: string, right?: Part): StyledText {
   const tc = titleColor ?? colors.dim
   const leftPad = 2
   const titlePart = title ? ` ${title} ` : ""
-  const rightW = right ? widthOf(right) + 3 : 0
-  const lineBefore = Math.max(1, leftPad)
-  const lineAfter = Math.max(
-    1,
-    width - lineBefore - titlePart.length - rightW - 1,
-  )
+  const tail =
+    right && widthOf(right) + widthOf(titlePart) + 6 <= width ? st(" ", right, " ") : null
   return st(
-    fgChunk(colors.rule)("─".repeat(lineBefore)),
+    fgChunk(colors.rule)("─".repeat(leftPad)),
     fgChunk(tc)(titlePart),
-    fgChunk(colors.rule)("─".repeat(Math.max(1, lineAfter - rightW - 1))),
-    right ? st(" ", right, fgChunk(colors.rule)(" ")) : null,
+    fgChunk(colors.rule)(
+      "─".repeat(Math.max(0, width - leftPad - widthOf(titlePart) - widthOf(tail))),
+    ),
+    tail,
   )
 }
 
 /** Tecla de atajo con aspecto de botón: [j] con fondo de chip. */
 export function keyChip(key: string): StyledText {
-  return st(
-    fgChunk(colors.rule)("["),
-    fgChunk(colors.text)(key),
-    fgChunk(colors.rule)("]"),
-  )
+  return st(fgChunk(colors.rule)("["), fgChunk(colors.text)(key), fgChunk(colors.rule)("]"))
 }
 
 /** Fila de teclas: `⏎ cazar  ·  s sonido` con las teclas como chips. */
@@ -131,24 +119,33 @@ export function rowLR(left: Part, right: Part, width: number): StyledText {
 
 export function widthOf(s: Part): number {
   if (s === null || s === undefined || s === false) return 0
-  if (typeof s === "string") return s.length
-  if (isStyledText(s)) return s.chunks.reduce((n, c) => n + (c.text?.length ?? 0), 0)
-  return s.text?.length ?? 0
+  if (typeof s === "string") return Bun.stringWidth(s)
+  if (isStyledText(s)) return s.chunks.reduce((n, c) => n + Bun.stringWidth(c.text ?? ""), 0)
+  return Bun.stringWidth(s.text ?? "")
 }
 
 /** Recorta con elipsis para caber en una columna. */
 export function ellipsize(s: string, max: number): string {
-  if (s.length <= max) return s
-  return s.slice(0, Math.max(1, max - 1)) + "…"
+  if (max < 1) return ""
+  if (widthOf(s) <= max) return s
+  let out = ""
+  for (const { segment } of segments.segment(s)) {
+    if (widthOf(out + segment) >= max) break
+    out += segment
+  }
+  return out + "…"
 }
+
+const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" })
 
 export function pad(s: string, width: number): string {
-  return s.length >= width ? s.slice(0, width) : s + " ".repeat(width - s.length)
+  const part = ellipsize(s, width)
+  return part + " ".repeat(Math.max(0, width - widthOf(part)))
 }
 
-/** Alinea a la derecha: rellena por la izquierda. */
 export function padStart(s: string, width: number): string {
-  return s.length >= width ? s.slice(0, width) : " ".repeat(width - s.length) + s
+  const part = ellipsize(s, width)
+  return " ".repeat(Math.max(0, width - widthOf(part))) + part
 }
 
 export type { StyledText, TextChunk }

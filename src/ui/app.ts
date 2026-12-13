@@ -24,6 +24,8 @@ import { SurveyView } from "./survey"
 export interface AppOptions {
   demo: boolean
   config: Config
+  forceRedact?: boolean
+  persist?: (config: Config) => boolean
   onQuit: () => void
 }
 
@@ -57,7 +59,6 @@ export class App {
   private hunt: HuntView
   private splash: SplashView
   private width = 80
-  private height = 24
   private helpVisible = false
   private settingsVisible = false
   private settingsSel = 0
@@ -65,6 +66,8 @@ export class App {
   private splashActive = true
   private splashStart = Date.now()
   private splashReplay = false
+  private saveFailed = false
+  private initialRedact: boolean
 
   constructor(
     private renderer: CliRenderer,
@@ -72,6 +75,8 @@ export class App {
     private i18n: I18n,
     private opts: AppOptions,
   ) {
+    this.initialRedact = opts.config.redact
+    if (opts.forceRedact) opts.config.redact = true
     this.header = new TextRenderable(renderer, { id: "app-header", position: "absolute" })
     this.headerRule = new TextRenderable(renderer, { id: "app-header-rule", position: "absolute" })
     this.footer = new TextRenderable(renderer, { id: "app-footer", position: "absolute" })
@@ -122,7 +127,6 @@ export class App {
 
   layout(width = this.renderer.width, height = this.renderer.height): void {
     this.width = width
-    this.height = height
 
     this.header.left = 1
     this.header.top = 0
@@ -140,15 +144,15 @@ export class App {
     this.hunt.layout(width, height)
     this.splash.layout(width, height)
 
-    const hw = Math.min(70, width - 6)
-    const hh = Math.min(15, height - 4)
+    const hw = Math.max(1, Math.min(70, width - 6))
+    const hh = Math.max(1, Math.min(15, height - 4))
     this.helpBox.left = Math.max(1, Math.floor((width - hw) / 2))
     this.helpBox.top = Math.max(1, Math.floor((height - hh) / 2))
     this.helpBox.width = hw
     this.helpBox.height = hh
 
-    const sw = Math.min(56, width - 6)
-    const sh = Math.min(12, height - 4)
+    const sw = Math.max(1, Math.min(56, width - 6))
+    const sh = Math.max(1, Math.min(12, height - 4))
     this.settingsBox.left = Math.max(1, Math.floor((width - sw) / 2))
     this.settingsBox.top = Math.max(1, Math.floor((height - sh) / 2))
     this.settingsBox.width = sw
@@ -181,8 +185,8 @@ export class App {
       this.splash.update(elapsed)
       const dismiss =
         !this.splashReplay &&
-        elapsed >= SPLASH_MIN_MS &&
-        (this.store.devices.size > 0 || elapsed >= SPLASH_MAX_MS)
+        (["unauthorized", "poweredOff", "unsupported"].includes(this.store.bluetooth) ||
+          (elapsed >= SPLASH_MIN_MS && (this.store.devices.size > 0 || elapsed >= SPLASH_MAX_MS)))
       if (dismiss) {
         this.splashActive = false
         this.splash.box.visible = false
@@ -207,12 +211,12 @@ export class App {
   // --- teclado -------------------------------------------------------------
 
   private onKey = (key: KeyEvent): void => {
-    // cualquier tecla retira la portada (menos q, que apaga)
+    if (key.name === "q") {
+      this.opts.onQuit()
+      return
+    }
+    // Cualquier otra tecla retira la portada.
     if (this.splashActive) {
-      if (key.name === "q") {
-        this.opts.onQuit()
-        return
-      }
       this.splashActive = false
       this.splashReplay = false
       this.update()
@@ -225,7 +229,7 @@ export class App {
       return
     }
 
-    // la ayuda se cierra con cualquier tecla
+    // La ayuda se cierra con ? o Esc.
     if (this.helpVisible) {
       if (key.name === "?" || key.name === "/" || key.name === "escape") this.helpVisible = false
       this.update()
@@ -233,13 +237,10 @@ export class App {
     }
 
     switch (key.name) {
-      case "q":
-        this.opts.onQuit()
-        return
       case "i":
         this.i18n.toggle()
         this.opts.config.lang = this.i18n.lang
-        saveConfig(this.opts.config)
+        this.save()
         break
       case "o":
         this.settingsVisible = true
@@ -250,7 +251,7 @@ export class App {
         this.helpVisible = true
         break
       case "s":
-        this.toggleSound()
+        if (!this.opts.demo || process.platform === "darwin") this.toggleSound()
         break
       case "escape":
         if (this.store.hunting) this.store.stopHunt()
@@ -258,37 +259,40 @@ export class App {
       case "return":
       case "linefeed":
         if (!this.store.hunting) {
-          const devices = this.store.sortedDevices()
-          const idx = Math.min(this.store.selected, devices.length - 1)
-          const device = devices[idx]
+          const device = this.survey.confirmSelection()
           if (device) {
             this.store.startHunt(device)
             // respeta el sonido configurado al empezar la caza
-            if (this.opts.config.sound && !this.store.soundOn) this.toggleSound()
+            if (this.opts.config.sound && !this.store.soundOn) this.store.toggleSound()
           }
         }
         break
       case "j":
       case "down":
         if (!this.store.hunting) {
-          const n = this.store.sortedDevices().length
-          this.store.selected = Math.min(n - 1, this.store.selected + 1)
+          this.survey.move(1)
         }
         break
       case "k":
       case "up":
         if (!this.store.hunting) {
-          this.store.selected = Math.max(0, this.store.selected - 1)
+          this.survey.move(-1)
         }
         break
     }
     this.update()
   }
 
+  private save(): void {
+    const cfg = this.opts.config
+    const persist = this.opts.persist ?? saveConfig
+    this.saveFailed = !persist(this.opts.forceRedact ? { ...cfg, redact: this.initialRedact } : cfg)
+  }
+
   private toggleSound(): void {
     this.store.toggleSound()
     this.opts.config.sound = this.store.soundOn
-    saveConfig(this.opts.config)
+    this.save()
   }
 
   // --- cabecera y pie --------------------------------------------------------
@@ -297,9 +301,12 @@ export class App {
     const w = this.width - 2
     const title = bold(fg(colors.accent)("BLUETOOTH RAPAZ"))
     const tagline = fg(colors.faint)(this.i18n.t("app.tagline"))
-    const demoTag = this.opts.demo ? fg(colors.accent2)("[" + this.i18n.t("demo.banner") + "]") : null
+    const demoTag = this.opts.demo ? fg(colors.accent2)("  [DEMO]") : null
+    const privacy = this.opts.config.redact
+      ? fg(colors.good)("  [" + this.i18n.t("redact.tag") + "]")
+      : null
 
-    const bt = this.i18n.t(`bt.${this.store.bluetooth}`)
+    const bt = this.i18n.t(this.opts.demo ? "bt.demo" : `bt.${this.store.bluetooth}`)
     const btDot =
       this.store.bluetooth === "poweredOn" ? "●" : this.store.bluetooth === "unknown" ? "○" : "✕"
     const btColor =
@@ -314,11 +321,15 @@ export class App {
       fg(colors.dim)(this.i18n.lang.toUpperCase()),
     )
 
-    const fits =
-      widthOf(title) + 2 + widthOf(tagline) + 2 + widthOf(demoTag) + widthOf(right) + 2 < w
-    const left = fits
-      ? st(title, fg(colors.rule)("  ─  "), tagline, demoTag)
-      : st(title, demoTag ? fg(colors.rule)("  ─  ") : null, demoTag)
+    const brand = st(title, demoTag, privacy)
+    const full = st(brand, fg(colors.rule)("  ─  "), tagline)
+    const short = st(bold(fg(colors.accent)("RAPAZ")), demoTag, privacy)
+    const left =
+      widthOf(full) + widthOf(right) + 2 < w
+        ? full
+        : widthOf(brand) + widthOf(right) + 1 <= w
+          ? brand
+          : short
     this.header.content = rowLR(left, right, w)
     this.headerRule.content = rule(w)
 
@@ -338,9 +349,24 @@ export class App {
           ["?", this.i18n.t("key.help")],
           ["q", this.i18n.t("key.quit")],
         ]
+    if (this.opts.demo && process.platform !== "darwin") {
+      const soundIndex = pairs.findIndex(([key]) => key === "s")
+      if (soundIndex !== -1) pairs.splice(soundIndex, 1)
+    }
+    if (this.saveFailed) {
+      this.footer.content = st(fg(colors.warn)(this.i18n.t("error.config")))
+      return
+    }
     const keys = keyRow(pairs)
-    const padTotal = Math.max(0, this.width - widthOf(keys))
-    this.footer.content = st(fg(colors.faint)(" ".repeat(Math.floor(padTotal / 2))), keys)
+    const compact = keyRow(pairs.filter(([key]) => key !== "i" && key !== "o"))
+    const shown =
+      widthOf(keys) <= this.width
+        ? keys
+        : widthOf(compact) <= this.width
+          ? compact
+          : keyRow(pairs.filter(([key]) => key === "?" || key === "q"))
+    const padTotal = Math.max(0, this.width - widthOf(shown))
+    this.footer.content = st(fg(colors.faint)(" ".repeat(Math.floor(padTotal / 2))), shown)
   }
 
   // --- ayuda ----------------------------------------------------------------
@@ -382,9 +408,6 @@ export class App {
 
   private onSettingsKey(key: KeyEvent): void {
     switch (key.name) {
-      case "q":
-        this.opts.onQuit()
-        return
       case "escape":
       case "o":
         this.settingsVisible = false
@@ -413,8 +436,9 @@ export class App {
         cfg.lang = this.i18n.lang
         break
       case 1: // sonido
-        this.store.toggleSound()
-        cfg.sound = this.store.soundOn
+        if (this.opts.demo && process.platform !== "darwin") return
+        cfg.sound = !cfg.sound
+        if (this.store.soundOn !== cfg.sound) this.store.toggleSound()
         break
       case 2: // tema
         {
@@ -427,6 +451,7 @@ export class App {
         cfg.showUnnamed = !cfg.showUnnamed
         break
       case 4: // redacción
+        if (this.opts.forceRedact) return
         cfg.redact = !cfg.redact
         break
       case 5: // ver la portada (acción, no toggle)
@@ -436,7 +461,7 @@ export class App {
         this.splashStart = Date.now()
         return
     }
-    saveConfig(cfg)
+    this.save()
   }
 
   private settingValue(i: number): string {
@@ -445,12 +470,14 @@ export class App {
       case 0:
         return this.i18n.lang
       case 1:
+        if (this.opts.demo && process.platform !== "darwin") return "macOS"
         return this.i18n.t(cfg.sound ? "settings.on" : "settings.off")
       case 2:
         return cfg.theme
       case 3:
         return this.i18n.t(cfg.showUnnamed ? "settings.on" : "settings.off")
       case 4:
+        if (this.opts.forceRedact) return "--redact"
         return this.i18n.t(cfg.redact ? "settings.on" : "settings.off")
       default:
         return "⏎"
@@ -476,7 +503,7 @@ export class App {
       const selected = i === this.settingsSel
       const cursor = selected ? fg(colors.cursor)(" ▸ ") : "   "
       const label = fg(selected ? colors.text : colors.dim)(this.i18n.t(labels[i]!))
-      const value = fg(colors.accent)(pad(this.settingValue(i), 18))
+      const value = fg(colors.accent)(pad(this.settingValue(i), Math.min(18, Math.max(8, w - 33))))
       this.settingsRows[i]!.content = rowLR(st(cursor, label), value, w)
     }
     this.settingsHint.content = st(fg(colors.faint)(" " + this.i18n.t("settings.hint")))

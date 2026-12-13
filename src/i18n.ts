@@ -17,6 +17,7 @@ const es: Dict = {
   "splash.back": "esc para volver",
 
   "settings.intro": "Ver la portada",
+  "bt.demo": "SIMULADO",
   "bt.unknown": "desconocido",
   "bt.resetting": "reiniciando",
   "bt.unsupported": "no soportado",
@@ -24,14 +25,16 @@ const es: Dict = {
   "bt.poweredOff": "APAGADO",
   "bt.poweredOn": "ACTIVO",
   "bt.unauthorized.hint":
-    "Concede Bluetooth a tu terminal: Ajustes del Sistema > Privacidad y seguridad > Bluetooth",
+    "Activa tu terminal en Ajustes del Sistema → Privacidad y seguridad → Bluetooth",
   "bt.poweredOff.hint": "Enciende el Bluetooth del Mac",
 
   "link.live": "ENLACE ACTIVO",
+  "link.passive": "SOLO ANUNCIOS",
+  "coach.silent": "Sin lecturas. Despierta el dispositivo o vuelve con Esc.",
   "link.classic": "ENLACE CLÁSICO",
   "link.down": "SIN ENLACE",
 
-  "band.armsReach": "A EL ALCANCE DE LA MANO",
+  "band.armsReach": "AL ALCANCE DE LA MANO",
   "band.sameTable": "misma mesa",
   "band.sameRoom": "misma habitación",
   "band.far": "lejos o tras algo",
@@ -49,10 +52,11 @@ const es: Dict = {
   "survey.title": "DISPOSITIVOS CERCANOS",
   "survey.prompt": "¿Ves el tuyo? Elígelo con j/k y cázalo con ⏎",
   "survey.section.anon": "anónimos · {n}",
-  "survey.section.anonHint": "direcciones rotativas de Apple",
+  "survey.section.anonHint": "sin nombre anunciado",
   "survey.col.name": "DISPOSITIVO",
   "survey.col.rssi": "dBm",
   "survey.col.signal": "SEÑAL",
+  "survey.col.source": "FUENTE",
   "survey.col.trend": "PICO",
   "survey.empty.1": "Escaneando…",
   "survey.empty.2": "Los dispositivos aparecen según emiten anuncios.",
@@ -68,8 +72,8 @@ const es: Dict = {
   "coach.hone.warmer": "¡Muy cerca! Pasos cortos, muy despacio",
   "coach.hone.colder": "Te pasaste — vuelve despacito",
   "coach.hone.steady": "Está en esta zona — muévete medio metro y para a escuchar",
-  "coach.found": "¡AQUÍ ESTÁ!",
-  "coach.found.sub": "El {name} está a menos de un metro: cojines, papeles, bolsillos, entre el sofá…",
+  "coach.found": "¡SEÑAL MUY FUERTE!",
+  "coach.found.sub": "Busca cerca. Revisa los cojines, los bolsillos y debajo de los papeles.",
   "coach.lost": "Señal perdida",
   "coach.lost.sub": "Vuelve sobre tus pasos hasta recuperar la señal",
   "coach.meters.b0": "a mano · ~1 m",
@@ -82,7 +86,7 @@ const es: Dict = {
   "hunt.sound": "sonido",
   "hunt.sound.on": "SONIDO: SÍ",
   "hunt.sound.off": "SONIDO: NO",
-  "hunt.hint": "La señal es un indicador grueso: fíate de la tendencia, no de lecturas sueltas",
+  "hunt.hint": "Observa la tendencia durante varios segundos. Una pared puede atenuar la señal.",
 
   "footer.survey": "[j/k] elegir   [⏎] cazar   [o] opciones   [i] idioma   [?] ayuda   [q] salir",
   "footer.hunt": "[esc] volver   [s] sonido   [o] opciones   [?] ayuda   [q] salir",
@@ -97,8 +101,8 @@ const es: Dict = {
   "key.quit": "salir",
 
   "help.title": "AYUDA",
-  "help.1": "El RSSI (dBm, negativo) indica lo cerca que está el dispositivo:",
-  "help.2": "   −45 o más  →  a el alcance de la mano",
+  "help.1": "La fuerza de la señal en dBm orienta sobre la proximidad.",
+  "help.2": "   −45 o más  →  al alcance de la mano",
   "help.3": "   −60        →  misma mesa",
   "help.4": "   −72        →  misma habitación",
   "help.5": "   −85        →  lejos, o detrás de algo",
@@ -113,7 +117,7 @@ const es: Dict = {
   "settings.sound": "Sonido (clics de caza)",
   "settings.theme": "Tema",
   "settings.showUnnamed": "Mostrar anónimos (solo UUID)",
-  "settings.redact": "Redactar nombres (vídeos)",
+  "settings.redact": "Ocultar nombres e ID",
   "settings.hint": "[j/k] elegir   [⏎] cambiar   [esc] cerrar",
   "settings.on": "sí",
   "settings.off": "no",
@@ -121,11 +125,26 @@ const es: Dict = {
 
   "error.helperMissing": "No encuentro el helper Swift en {path}",
   "error.helperHint": "Compílalo con:  bun run build:helper",
-  "error.helperDied": "El helper murió inesperadamente",
+  "error.helperDied": "Se interrumpió la radio. Ejecuta ./start.sh --doctor",
 
   "demo.banner": "MODO DEMO — datos simulados, no hay radio",
 
-  "startup": "Iniciando…",
+  startup: "Iniciando…",
+  "coach.wait": "Esperando la primera lectura…",
+  "survey.denied": "Sin acceso a la radio. Para probar sin permisos, usa ./start.sh --demo",
+  "survey.wait": "Esperando a que Bluetooth esté disponible…",
+  "survey.hidden": "Hay dispositivos sin nombre. Activa Mostrar anónimos en Opciones [o].",
+  "bt.unknown.hint": "Si aparece un aviso, permite a tu terminal usar Bluetooth.",
+  "bt.resetting.hint": "La radio se está reiniciando. La lista se actualizará sola.",
+  "bt.unsupported.hint": "Este equipo no admite Bluetooth. Puedes probar ./start.sh --demo",
+  "redact.tag": "PRIVADO",
+  "hunt.sound.demo": "DEMO SIN AUDIO",
+  "error.platform": "La radio requiere macOS 13 o posterior. Prueba ./start.sh --demo",
+  "error.deps": "Faltan dependencias. Ejecuta ./install.sh o ./install.sh --demo",
+  "error.tty": "Abre una terminal interactiva o usa ./start.sh --doctor",
+  "error.config": "No se pudieron guardar las opciones. Cambios solo para esta sesión.",
+  "error.start": "Fallo al iniciar la interfaz o la radio. Ejecuta ./start.sh --doctor",
+  "doctor.ready": "✓ Helper disponible. Permisos y señal sin comprobar.",
 }
 
 const en: Dict = {
@@ -138,6 +157,7 @@ const en: Dict = {
   "splash.back": "esc to go back",
 
   "settings.intro": "Show the intro",
+  "bt.demo": "SIMULATED",
   "bt.unknown": "unknown",
   "bt.resetting": "resetting",
   "bt.unsupported": "unsupported",
@@ -145,11 +165,12 @@ const en: Dict = {
   "bt.poweredOff": "OFF",
   "bt.poweredOn": "ON",
 
-  "bt.unauthorized.hint":
-    "Grant Bluetooth to your terminal: System Settings > Privacy & Security > Bluetooth",
+  "bt.unauthorized.hint": "Allow your terminal in System Settings → Privacy & Security → Bluetooth",
   "bt.poweredOff.hint": "Turn the Mac's Bluetooth on",
 
   "link.live": "LIVE LINK",
+  "link.passive": "ADVERTS ONLY",
+  "coach.silent": "No readings yet. Wake the device or go back with Esc.",
   "link.classic": "CLASSIC LINK",
   "link.down": "LINK DOWN",
 
@@ -171,10 +192,11 @@ const en: Dict = {
   "survey.title": "NEARBY DEVICES",
   "survey.prompt": "See yours? Pick it with j/k and hunt it with ⏎",
   "survey.section.anon": "unnamed · {n}",
-  "survey.section.anonHint": "Apple's rotating addresses",
+  "survey.section.anonHint": "no name advertised",
   "survey.col.name": "DEVICE",
   "survey.col.rssi": "dBm",
   "survey.col.signal": "SIGNAL",
+  "survey.col.source": "SOURCE",
   "survey.col.trend": "PEAK",
   "survey.empty.1": "Scanning…",
   "survey.empty.2": "Devices appear as they broadcast advertisements.",
@@ -190,8 +212,8 @@ const en: Dict = {
   "coach.hone.warmer": "Very close! Short steps, very slowly",
   "coach.hone.colder": "You passed it — come back slowly",
   "coach.hone.steady": "It's in this area — move half a metre and stop to listen",
-  "coach.found": "HERE IT IS!",
-  "coach.found.sub": "The {name} is under a metre away: cushions, papers, pockets, sofa…",
+  "coach.found": "VERY STRONG SIGNAL!",
+  "coach.found.sub": "Look nearby. Check cushions, pockets and under papers.",
   "coach.lost": "Signal lost",
   "coach.lost.sub": "Retrace your steps until the signal returns",
   "coach.meters.b0": "arm's reach · ~1 m",
@@ -204,13 +226,13 @@ const en: Dict = {
   "hunt.sound": "sound",
   "hunt.sound.on": "SOUND: ON",
   "hunt.sound.off": "SOUND: OFF",
-  "hunt.hint": "Signal is a coarse proxy: trust the trend, not single readings",
+  "hunt.hint": "Watch the trend for several seconds. Walls can weaken the signal.",
 
   "footer.survey": "[j/k] select   [⏎] hunt   [o] options   [i] language   [?] help   [q] quit",
   "footer.hunt": "[esc] back   [s] sound   [o] options   [?] help   [q] quit",
 
   "help.title": "HELP",
-  "help.1": "RSSI (dBm, negative) tells you how close the device is:",
+  "help.1": "Signal strength in dBm gives a rough sense of proximity.",
   "help.2": "   −45 or higher  →  arm's reach",
   "help.3": "   −60            →  same table",
   "help.4": "   −72            →  same room",
@@ -226,7 +248,7 @@ const en: Dict = {
   "settings.sound": "Sound (hunt clicks)",
   "settings.theme": "Theme",
   "settings.showUnnamed": "Show unnamed (UUID only)",
-  "settings.redact": "Redact names (recording)",
+  "settings.redact": "Hide names and IDs",
   "settings.hint": "[j/k] select   [⏎] change   [esc] close",
   "settings.on": "on",
   "settings.off": "off",
@@ -234,11 +256,26 @@ const en: Dict = {
 
   "error.helperMissing": "Swift helper not found at {path}",
   "error.helperHint": "Build it with:  bun run build:helper",
-  "error.helperDied": "The helper died unexpectedly",
+  "error.helperDied": "Radio stopped. Run ./start.sh --doctor",
 
   "demo.banner": "DEMO MODE — simulated data, no radio",
 
-  "startup": "Starting…",
+  startup: "Starting…",
+  "coach.wait": "Waiting for the first reading…",
+  "survey.denied": "Radio access denied. Try ./start.sh --demo without permissions.",
+  "survey.wait": "Waiting for Bluetooth…",
+  "survey.hidden": "Unnamed devices hidden. Enable Show unnamed in Options [o].",
+  "bt.unknown.hint": "If prompted, allow your terminal to use Bluetooth.",
+  "bt.resetting.hint": "Bluetooth is restarting. The list will refresh automatically.",
+  "bt.unsupported.hint": "Bluetooth is unsupported. Try ./start.sh --demo",
+  "redact.tag": "PRIVATE",
+  "hunt.sound.demo": "SILENT DEMO",
+  "error.platform": "The radio requires macOS 13 or later. Try ./start.sh --demo",
+  "error.deps": "Missing dependencies. Run ./install.sh or ./install.sh --demo",
+  "error.tty": "Use an interactive terminal or run ./start.sh --doctor",
+  "error.config": "Could not save options. Changes apply to this session only.",
+  "error.start": "Unable to start the interface or radio. Run ./start.sh --doctor",
+  "doctor.ready": "✓ Helper available. Permissions and signal untested.",
 }
 
 const dicts: Record<Lang, Dict> = { es, en }
@@ -250,8 +287,19 @@ export class I18n {
     this.lang = lang
   }
 
-  set(lang: Lang): void {
-    this.lang = lang
+  kind(raw: string): string {
+    if (this.lang === "es") return raw
+    const types: Dict = {
+      auriculares: "headphones",
+      reloj: "watch",
+      teclado: "keyboard",
+      ratón: "mouse",
+      teléfono: "phone",
+      pulsera: "fitness band",
+      "teclado (emparejado)": "paired keyboard",
+    }
+    const key = raw.toLowerCase()
+    return Object.hasOwn(types, key) ? types[key]! : raw
   }
 
   toggle(): void {
@@ -262,7 +310,7 @@ export class I18n {
     let s = dicts[this.lang][key] ?? dicts.en[key] ?? key
     if (params) {
       for (const [k, v] of Object.entries(params)) {
-        s = s.replaceAll(`{${k}}`, String(v))
+        s = s.replaceAll(`{${k}}`, () => String(v))
       }
     }
     return s
@@ -272,6 +320,6 @@ export class I18n {
 /** Idioma inicial: --lang, o el del entorno, o español. */
 export function detectLang(flag?: string): Lang {
   if (flag === "es" || flag === "en") return flag
-  const env = (process.env.LANG ?? "") + " " + (process.env.LC_ALL ?? "")
-  return env.toLowerCase().includes("es") ? "es" : "en"
+  const env = process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || "es"
+  return /^es(?:$|[_@.-])/i.test(env) ? "es" : "en"
 }

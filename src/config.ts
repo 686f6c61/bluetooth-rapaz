@@ -4,9 +4,24 @@
  * cambios se guardan al instante.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  constants,
+  closeSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
+
+import { THEME_NAMES } from "./ui/theme"
+import { cleanText } from "./text"
 
 export type LangSetting = "auto" | "es" | "en"
 
@@ -41,22 +56,79 @@ export function configPath(): string {
   return join(homedir(), ".config", "bluetooth-rapaz", "config.json")
 }
 
-export function loadConfig(): Config {
-  try {
-    const raw = JSON.parse(readFileSync(configPath(), "utf-8")) as Partial<Config>
-    return { ...DEFAULTS, ...raw }
-  } catch {
-    return { ...DEFAULTS }
-  }
+const MAX_BYTES = 64 * 1024
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-export function saveConfig(config: Config): void {
+export function parseConfig(value: unknown): Config {
+  const raw = isObject(value) ? value : {}
+  const cfg: Config = { ...DEFAULTS, aliases: Object.create(null) }
+  if (raw.lang === "en" || raw.lang === "es") cfg.lang = raw.lang
+  if (typeof raw.theme === "string" && THEME_NAMES.includes(raw.theme)) cfg.theme = raw.theme
+  for (const key of ["sound", "showUnnamed", "redact"] as const) {
+    if (typeof raw[key] === "boolean") cfg[key] = raw[key]
+  }
+  if (typeof raw.tickMs === "number" && Number.isInteger(raw.tickMs)) {
+    cfg.tickMs = Math.max(75, Math.min(1000, raw.tickMs))
+  }
+  if (isObject(raw.aliases)) {
+    for (const [k, v] of Object.entries(raw.aliases)) {
+      const key = nameKey(k)
+      const alias = typeof v === "string" ? cleanText(v) : ""
+      if (key && alias) cfg.aliases[key] = alias
+    }
+  }
+  return cfg
+}
+
+export function loadConfig(path = configPath()): Config {
   try {
-    const dir = join(configPath(), "..")
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(configPath(), JSON.stringify(config, null, 2) + "\n")
+    if (!lstatSync(dirname(path)).isDirectory()) return parseConfig(null)
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const stat = fstatSync(fd)
+      if (stat.isFile() && stat.size <= MAX_BYTES)
+        return parseConfig(JSON.parse(readFileSync(fd, "utf8")))
+    } finally {
+      closeSync(fd)
+    }
   } catch {
-    // si no se puede escribir, la app sigue con la configuración en memoria
+    // Primer inicio, archivo dañado o inaccesible.
+  }
+  return parseConfig(null)
+}
+
+/** Reemplazo atómico en el mismo directorio. Un fallo conserva el archivo anterior. */
+export function saveConfig(config: Config, path = configPath()): boolean {
+  const dir = dirname(path)
+  const tmp = join(dir, ".config-" + crypto.randomUUID())
+  let created = false
+  try {
+    const data = JSON.stringify(parseConfig(config), null, 2) + "\n"
+    if (Buffer.byteLength(data) > MAX_BYTES) return false
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    if (!lstatSync(dir).isDirectory()) return false
+    chmodSync(dir, 0o700)
+    const fd = openSync(tmp, "wx", 0o600)
+    created = true
+    try {
+      writeFileSync(fd, data)
+    } finally {
+      closeSync(fd)
+    }
+    renameSync(tmp, path)
+    return true
+  } catch {
+    if (created) {
+      try {
+        unlinkSync(tmp)
+      } catch {
+        /* el temporal ya no existe */
+      }
+    }
+    return false
   }
 }
 
@@ -64,19 +136,12 @@ export function saveConfig(config: Config): void {
  * Apple emite el mismo nombre con espacio duro (U+00A0) por BLE y con
  * espacio normal por system_profiler: hay que unificarlos. */
 export function nameKey(s: string): string {
-  return s
-    .replace(/[\u00A0\u2000-\u200B\u202F\u205F\u3000]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase()
+  return cleanText(s).toLowerCase()
 }
 
 /** Nombre de pantalla: el alias configurado, o el real si no hay. */
 export function aliasName(config: Config, name: string | null): string | null {
   if (!name) return name
   const key = nameKey(name)
-  for (const [k, v] of Object.entries(config.aliases)) {
-    if (nameKey(k) === key) return v
-  }
-  return name
+  return Object.hasOwn(config.aliases, key) ? config.aliases[key]! : name
 }

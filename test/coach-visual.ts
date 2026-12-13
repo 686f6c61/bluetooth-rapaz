@@ -3,7 +3,7 @@ import { I18n } from "../src/i18n"
 import { Store } from "../src/store"
 import { App } from "../src/ui/app"
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
-const config = { lang: "es", sound: false, theme: "rapaz", showUnnamed: true, redact: false, tickMs: 150, aliases: {} }
+const config = { lang: "es" as const, sound: false, theme: "rapaz", showUnnamed: true, redact: false, tickMs: 150, aliases: {} }
 const setup = await createTestRenderer({ width: 100, height: 30 })
 const store = new Store()
 const app = new App(setup.renderer, store, new I18n("es"), { demo: false, config, onQuit: () => {} })
@@ -12,11 +12,13 @@ app.update()
 await setup.mockInput.pressKey("x")  // retirar portada
 await sleep(100)
 store.applyEvent({ type: "state", bluetooth: "poweredOn" })
-store.applyEvent({ type: "device", device: { id: "x", name: "AirPods de 686f6c61", kind: "auriculares", rssi: -55, smoothed: -55, peak: -55, source: "link", lastSeen: Date.now()/1000, address: null, connected: false, isClassic: false } })
-store.applyEvent({ type: "target", id: "x", name: "AirPods de 686f6c61" })
+store.applyEvent({ type: "device", device: { id: "x", name: "AirPods de viaje", kind: "auriculares", rssi: -55, smoothed: -55, peak: -55, source: "link", lastSeen: Date.now()/1000, address: null, connected: false, isClassic: false } })
+store.startHunt(store.devices.get("x")!)
+store.applyEvent({ type: "target", id: "x", name: "AirPods de viaje" })
 store.applyEvent({ type: "link", state: "live" })
 
 function pushReadings(values: number[], startAgeS: number) {
+  store.hunt.readings = []
   const now = Date.now() / 1000
   // ventana previa (para la tendencia) + recientes
   const prev = values[0]! - 6

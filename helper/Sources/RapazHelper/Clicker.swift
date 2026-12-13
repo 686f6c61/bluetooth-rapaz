@@ -17,6 +17,7 @@ final class Clicker {
   private var sound: SystemSoundID = 0
   private var rssi: Int?
   private var on = false
+  private var timer: Timer?
 
   init?() {
     let path = "/System/Library/Sounds/Tink.aiff"
@@ -31,6 +32,8 @@ final class Clicker {
   }
 
   func setOn(_ value: Bool) {
+    guard value != on else { return }
+    timer?.invalidate()
     on = value
     if value { schedule() }
   }
@@ -47,7 +50,7 @@ final class Clicker {
 
   private func schedule() {
     let wait = rssi.map(interval) ?? slowest
-    Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
+    timer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
       guard let self else { return }
       if self.on, self.rssi != nil {
         AudioServicesPlaySystemSound(self.sound)

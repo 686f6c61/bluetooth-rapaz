@@ -3,7 +3,7 @@
  * cambiar de tema: como las vistas leen los colores al componer cada
  * repintado, el cambio es instantáneo sin reconstruir nada.
  *
- *rapaz  — oscuro con cian (el original)
+ * rapaz  — oscuro con cian (el original)
  * aurora — oscuro con verdes y violetas
  * alba   — claro, para salas luminosas o de día
  * mono   — blanco y negro de alto contraste; la cercanía es brillo
@@ -123,9 +123,9 @@ export function bandColor(band: number): string {
 
 /** Cambia el tema mutando los objetos de colores compartidos. */
 export function applyTheme(name: string): string {
-  const theme = THEMES[name] ?? RAPAZ
+  const theme = Object.hasOwn(THEMES, name) ? THEMES[name]! : RAPAZ
   const { bands, ...rest } = theme
   Object.assign(colors, rest)
   bandColors.splice(0, bandColors.length, ...bands)
-  return THEMES[name] ? name : "rapaz"
+  return Object.hasOwn(THEMES, name) ? name : "rapaz"
 }
